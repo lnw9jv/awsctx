@@ -13,7 +13,7 @@
 - `go vet ./...` performs the manual static-analysis check; there is no configured lint target.
 - `make install` moves the built binary to `/usr/local/bin`; use it only when a system install is intended.
 
-Go 1.26.2 or newer is required by `go.mod`.
+Use the minimum Go version specified in `go.mod` or a newer version.
 
 ## Coding Style & Naming Conventions
 
