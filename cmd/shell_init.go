@@ -41,7 +41,7 @@ func unsupportedShellError(shell string) error {
 const ShellWrapperPosix = `
 # awsctx shell integration
 awsctx() {
-  local out line arg passthrough
+  local out line arg passthrough skip_value
   case "${1-}" in
     completion|shell-init|list-profile|ls|help|__complete|__completeNoDesc)
       command awsctx "$@"
@@ -49,10 +49,18 @@ awsctx() {
       ;;
   esac
   passthrough=0
+  skip_value=0
   for arg in "$@"; do
+    if [ "$skip_value" -eq 1 ]; then
+      skip_value=0
+      continue
+    fi
     case "$arg" in
       --)
         break
+        ;;
+      -p|--profile|-r|--region)
+        skip_value=1
         ;;
       # Keep pflag/strconv.ParseBool's false spellings in switching mode.
       -c=false|--current=false|-c=False|--current=False|-c=FALSE|--current=FALSE|-c=f|--current=f|-c=F|--current=F|-c=0|--current=0)
@@ -98,14 +106,21 @@ const ShellWrapperFish = `
 # awsctx shell integration
 function awsctx
   set -l passthrough 0
+  set -l skip_value 0
   switch $argv[1]
     case completion shell-init list-profile ls help __complete __completeNoDesc
       set passthrough 1
   end
   for arg in $argv
+    if test $skip_value -eq 1
+      set skip_value 0
+      continue
+    end
     switch $arg
       case --
         break
+      case -p --profile -r --region
+        set skip_value 1
       # Keep pflag/strconv.ParseBool's false spellings in switching mode.
       case -c=false --current=false -c=False --current=False -c=FALSE --current=FALSE -c=f --current=f -c=F --current=F -c=0 --current=0
         set passthrough 0

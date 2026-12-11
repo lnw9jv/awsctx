@@ -20,9 +20,60 @@ func writeConfig(t *testing.T, content string) string {
 }
 
 func TestLoadProfilesWithoutConfigPath(t *testing.T) {
+	t.Setenv("AWS_CONFIG_FILE", "")
 	_, err := aws.LoadProfiles("")
-	if err == nil || !strings.Contains(err.Error(), "AWS_CONFIG_FILE") {
+	if err == nil || !strings.Contains(err.Error(), "set AWS_CONFIG_FILE or an absolute home directory") {
 		t.Fatalf("expected config path guidance, got %v", err)
+	}
+}
+
+func TestLoadProfilesWithOverrideExpandedToEmpty(t *testing.T) {
+	t.Setenv("AWSCTX_TEST_EMPTY", "")
+	t.Setenv("AWS_CONFIG_FILE", "$AWSCTX_TEST_EMPTY")
+	_, err := aws.LoadProfiles(aws.ConfigPath())
+	if err == nil || !strings.Contains(err.Error(), "AWS_CONFIG_FILE expands to an empty path") {
+		t.Fatalf("expected empty expansion error, got %v", err)
+	}
+}
+
+func TestConfigPathExpandsOverride(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("home", home)
+	t.Setenv("AWSCTX_TEST_DIR", home)
+	t.Setenv("AWSCTX_TEST_TILDE", "~")
+	t.Setenv("AWSCTX_TEST_EMPTY", "")
+	t.Setenv("AWSCTX_TEST_UNSET", "")
+	if err := os.Unsetenv("AWSCTX_TEST_UNSET"); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(home, "cfg")
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"tilde prefix", "~/cfg", config},
+		{"tilde alone", "~", home},
+		{"variable", "$AWSCTX_TEST_DIR" + string(filepath.Separator) + "cfg", config},
+		{"braced variable before tilde", "${AWSCTX_TEST_TILDE}/cfg", config},
+		{"unset variable", "$AWSCTX_TEST_UNSET/cfg", "$AWSCTX_TEST_UNSET/cfg"},
+		{"unset braced variable", "${AWSCTX_TEST_UNSET}/cfg", "${AWSCTX_TEST_UNSET}/cfg"},
+		{"literal dollars", "$$/cfg", "$$/cfg"},
+		{"unclosed brace", "${AWSCTX_TEST_UNSET/cfg", "${AWSCTX_TEST_UNSET/cfg"},
+		{"set empty variable", "$AWSCTX_TEST_EMPTY/cfg", "/cfg"},
+		{"named user", "~other/cfg", "~other/cfg"},
+		{"dot-dot kept", "~/link/../cfg", home + "/link/../cfg"},
+		{"absolute path", config, config},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AWS_CONFIG_FILE", tt.path)
+			if got := aws.ConfigPath(); got != tt.want {
+				t.Errorf("ConfigPath() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

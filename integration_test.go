@@ -103,6 +103,33 @@ func TestSwitchByName(t *testing.T) {
 	}
 }
 
+func TestSwitchToProfileNamedLikeSubcommand(t *testing.T) {
+	cfg := writeConfig(t, "[profile ls]\n")
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"profile only", []string{"-p", "ls"}, "export AWS_PROFILE=ls\n"},
+		{"region first", []string{"-r", "us-east-1", "-p", "ls"}, "export AWS_PROFILE=ls\nexport AWS_DEFAULT_REGION=us-east-1\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), buildBinary(t), tt.args...)
+			cmd.Env = append(os.Environ(), "AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+t.TempDir())
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("switch to ls: %v\nstderr: %s", err, stderr.String())
+			}
+			if got := string(out); got != tt.want {
+				t.Errorf("stdout = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func closedReadPipe(t *testing.T) *os.File {
 	t.Helper()
 	reader, writer, err := os.Pipe()

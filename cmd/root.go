@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"regexp"
 	"syscall"
 
 	awscfg "github.com/lnw9jv/awsctx/internal/aws"
@@ -20,11 +21,19 @@ var (
 	profileFlag string
 )
 
+// regionPattern and allDigits match botocore's validate_region_name (RE2 has no lookahead).
+var (
+	regionPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+	allDigits     = regexp.MustCompile(`^[0-9]+$`)
+)
+
 var rootCmd = &cobra.Command{
 	Use:   "awsctx [profile]",
 	Short: "Switch AWS profiles",
-	Long:  "awsctx — switch AWS_PROFILE like kubectx.\nRun 'awsctx shell-init zsh|bash|fish' to set up shell integration.",
-	Args:  validateRootArgs,
+	Long: "awsctx — switch AWS_PROFILE like kubectx.\n" +
+		"Run 'awsctx shell-init zsh|bash|fish' to set up shell integration.\n" +
+		"If a profile name matches a subcommand, use -p <name> even when other flags come first.",
+	Args: validateRootArgs,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		// Argument validation has passed. Execute reports runtime errors without usage.
 		// A subcommand with its own PersistentPreRun replaces this hook: set the same flags there.
@@ -92,27 +101,12 @@ func validateRootArgs(cmd *cobra.Command, args []string) error {
 	if err := cobra.MaximumNArgs(1)(cmd, args); err != nil {
 		return err
 	}
-	if len(args) == 1 && args[0] == "" {
-		return fmt.Errorf("profile cannot be empty")
-	}
-
 	hasProfile := cmd.Flags().Changed("profile")
 	hasCurrent := currentFlag
 	hasUnset := unsetFlag
 	hasRegion := cmd.Flags().Changed("region")
 	hasPositional := len(args) == 1
 
-	if hasProfile && profileFlag == "" {
-		return fmt.Errorf("--profile cannot be empty")
-	}
-	if hasRegion && regionFlag == "" {
-		return fmt.Errorf("--region cannot be empty")
-	}
-	if hasRegion {
-		if err := validateExportValue("region", regionFlag); err != nil {
-			return err
-		}
-	}
 	if hasPositional && hasProfile {
 		return fmt.Errorf("profile cannot be set by both argument and --profile")
 	}
@@ -121,6 +115,19 @@ func validateRootArgs(cmd *cobra.Command, args []string) error {
 	}
 	if hasUnset && (hasPositional || hasProfile || hasRegion) {
 		return fmt.Errorf("--unset cannot be combined with profile, --profile, or --region")
+	}
+	// Report flag conflicts before value checks, so one fix is enough.
+	if hasPositional && args[0] == "" {
+		return fmt.Errorf("profile cannot be empty")
+	}
+	if hasProfile && profileFlag == "" {
+		return fmt.Errorf("--profile cannot be empty")
+	}
+	if hasRegion && regionFlag == "" {
+		return fmt.Errorf("--region cannot be empty")
+	}
+	if hasRegion && (!regionPattern.MatchString(regionFlag) || allDigits.MatchString(regionFlag)) {
+		return fmt.Errorf("invalid region %q: use letters, digits, and inner hyphens, up to 63 characters (e.g. us-east-1)", regionFlag)
 	}
 	return nil
 }

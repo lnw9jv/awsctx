@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -17,13 +18,46 @@ type Profile struct {
 
 func ConfigPath() string {
 	if p := os.Getenv("AWS_CONFIG_FILE"); p != "" {
-		return p
+		return expandPath(expandVars(p))
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
 		return ""
 	}
 	return filepath.Join(home, ".aws", "config")
+}
+
+var envVarPattern = regexp.MustCompile(`\$(\w+|\{[^}]*\})`)
+
+// expandVars leaves unset references intact so they remain part of the path.
+func expandVars(path string) string {
+	return envVarPattern.ReplaceAllStringFunc(path, func(ref string) string {
+		name := ref[1:]
+		if name[0] == '{' {
+			name = name[1 : len(name)-1]
+		}
+		if value, ok := os.LookupEnv(name); ok {
+			return value
+		}
+		return ref
+	})
+}
+
+// expandPath expands a leading tilde for the current user's home directory.
+func expandPath(path string) string {
+	rest, ok := strings.CutPrefix(path, "~")
+	if !ok || (rest != "" && rest[0] != '/' && rest[0] != filepath.Separator) {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return path
+	}
+	// Join the strings like Python's expanduser: cleaning ".." would skip symlinks.
+	if path = strings.TrimRight(home, string(filepath.Separator)) + rest; path == "" {
+		return string(filepath.Separator)
+	}
+	return path
 }
 
 // accountID resolves a profile's account ID from its keys, in order:
@@ -49,7 +83,10 @@ func accountID(keys map[string]string) string {
 // Other sections (e.g. [sso-session foo]) are ignored.
 func LoadProfileDetails(configPath string) ([]Profile, error) {
 	if configPath == "" {
-		return nil, errors.New("cannot locate AWS config: set AWS_CONFIG_FILE or an absolute HOME")
+		if override := os.Getenv("AWS_CONFIG_FILE"); override != "" && expandVars(override) == "" {
+			return nil, errors.New("cannot locate AWS config: AWS_CONFIG_FILE expands to an empty path")
+		}
+		return nil, errors.New("cannot locate AWS config: set AWS_CONFIG_FILE or an absolute home directory")
 	}
 	f, err := os.Open(configPath)
 	if err != nil {

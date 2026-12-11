@@ -236,7 +236,7 @@ func TestShellInitPassesThroughNonSwitchOutput(t *testing.T) {
 	}
 }
 
-func TestShellInitTreatsArgumentsAfterDoubleDashAsProfiles(t *testing.T) {
+func TestShellInitAppliesExplicitSelections(t *testing.T) {
 	shells := []struct {
 		name    string
 		args    []string
@@ -253,12 +253,43 @@ func TestShellInitTreatsArgumentsAfterDoubleDashAsProfiles(t *testing.T) {
 
 			dir := t.TempDir()
 			fakeAwsctx := filepath.Join(dir, "awsctx")
-			fakeScript := "#!/bin/sh\nprintf '%s\\n' 'export AWS_PROFILE=--current'\n"
+			fakeScript := `#!/bin/sh
+case "$1:$2:$3" in
+  --:--current:) printf '%s\n' 'export AWS_PROFILE=--current' ;;
+  -p:ls:) printf '%s\n' 'export AWS_PROFILE=ls' ;;
+  -p:-c:) printf '%s\n' 'export AWS_PROFILE=-c' ;;
+  -p:-h:|--profile:-h:) printf '%s\n' 'export AWS_PROFILE=-h' ;;
+  -r:-v:) printf '%s\n' 'export AWS_DEFAULT_REGION=-v' ;;
+  --region:--version:) printf '%s\n' 'export AWS_DEFAULT_REGION=--version' ;;
+  -r:us-east-1:-c|-p:dev:-h) printf '%s\n' 'export AWS_PROFILE=passthrough' ;;
+  *) exit 1 ;;
+esac
+`
 			if err := os.WriteFile(fakeAwsctx, []byte(fakeScript), 0o755); err != nil {
 				t.Fatal(err)
 			}
 
-			shellScript := shell.wrapper + "\nawsctx -- --current\nprintf 'PROFILE:%s\\n' \"$AWS_PROFILE\"\n"
+			shellScript := shell.wrapper + `
+awsctx -- --current
+printf 'PROFILE:%s\n' "$AWS_PROFILE"
+awsctx -p ls
+printf 'PROFILE:%s\n' "$AWS_PROFILE"
+awsctx -p -c
+printf 'PROFILE:%s\n' "$AWS_PROFILE"
+awsctx -p -h
+printf 'PROFILE:%s\n' "$AWS_PROFILE"
+awsctx -p ls
+awsctx --profile -h
+printf 'PROFILE:%s\n' "$AWS_PROFILE"
+awsctx -r -v
+printf 'REGION:%s\n' "$AWS_DEFAULT_REGION"
+awsctx --region --version
+printf 'REGION:%s\n' "$AWS_DEFAULT_REGION"
+awsctx -r us-east-1 -c
+printf 'PROFILE:%s\n' "$AWS_PROFILE"
+awsctx -p dev -h
+printf 'PROFILE:%s\n' "$AWS_PROFILE"
+`
 			args := append(shell.args, shellScript)
 			c := exec.CommandContext(t.Context(), shellPath, args...)
 			c.Env = append(os.Environ(),
@@ -269,8 +300,11 @@ func TestShellInitTreatsArgumentsAfterDoubleDashAsProfiles(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s exited with error: %v\noutput:\n%s", shell.name, err, out)
 			}
-			if got, want := string(out), "PROFILE:--current\n"; got != want {
-				t.Errorf("double-dash profile handling\ngot:  %q\nwant: %q", got, want)
+			want := "PROFILE:--current\nPROFILE:ls\nPROFILE:-c\nPROFILE:-h\nPROFILE:-h\nREGION:-v\nREGION:--version\n" +
+				"export AWS_PROFILE=passthrough\nPROFILE:-h\n" +
+				"export AWS_PROFILE=passthrough\nPROFILE:-h\n"
+			if got := string(out); got != want {
+				t.Errorf("explicit argument handling\ngot:  %q\nwant: %q", got, want)
 			}
 		})
 	}

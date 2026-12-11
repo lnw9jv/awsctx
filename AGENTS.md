@@ -22,7 +22,7 @@ A child process can't change its parent shell's env, so `awsctx` prints lines on
 
 - `export AWS_PROFILE=…` · `export AWS_DEFAULT_REGION=…` · `unset AWS_PROFILE` · `unset AWS_DEFAULT_REGION`
 
-Any other line is printed back to the user. Passthrough (output not parsed): `completion`, `shell-init`, `list-profile`/`ls`, `help`, `__complete`/`__completeNoDesc` (Cobra's completion entry points), `-c`, `-h`, `-v`.
+Any other line is printed back to the user. Passthrough (output not parsed): `completion`, `shell-init`, `list-profile`/`ls`, `help`, `__complete`/`__completeNoDesc` (Cobra's completion entry points), `-c`, `-h`, `-v`. The wrappers skip the value after `-p`/`--profile`/`-r`/`--region`, so `awsctx -p -h` switches to profile `-h` instead of passing through.
 
 ### stdout contract (critical)
 
@@ -38,14 +38,14 @@ Any other line is printed back to the user. Passthrough (output not parsed): `co
 - `cmd/output.go` — `writeOutput` (errors on short write), `writeStatus` (best-effort stderr), `statusMessage`, `validateExportValue`.
 - `cmd/list-profile.go` — `list-profile` (alias `ls`): profiles + account IDs, current marked `*`, unknown account `-`.
 - `cmd/shell_init.go` — wrapper snippets as string constants. `cmd/completion.go` — Cobra completion.
-- `internal/aws` — parses `$AWS_CONFIG_FILE` or `~/.aws/config` in one `bufio.Scanner` pass (no INI library). `[default]` and `[profile foo]` are profiles; other sections (`[sso-session …]`) are ignored. Account ID: `sso_account_id` → `account_id` → account segment of `role_arn`. Only full-line `#`/`;` comments are skipped; inline comments stay in the value.
+- `internal/aws` — parses `$AWS_CONFIG_FILE` or `~/.aws/config` in one `bufio.Scanner` pass (no INI library). It expands `$VAR` and `${VAR}` for set variables in `AWS_CONFIG_FILE` and preserves unset references. It expands `~` or a leading `~/` only when the current user's home directory is an absolute path. Forms such as `~user` stay literal. `[default]` and `[profile foo]` are profiles; other sections (`[sso-session …]`) are ignored. Account ID: `sso_account_id` → `account_id` → account segment of `role_arn`. Only full-line `#`/`;` comments are skipped; inline comments stay in the value.
 - `internal/state` — previous profile at `$AWSCTX_STATE_DIR/previous` (default `~/.cache/awsctx/previous`), written atomically (temp file + rename, dir 0700). Resolving the directory requires `AWSCTX_STATE_DIR` or an absolute home directory. A relative `AWSCTX_STATE_DIR` is used as given (relative to the current directory) on purpose: the user set it explicitly.
 - `internal/picker` — fzf compiled in (`github.com/junegunn/fzf/src`; no external fzf). `guardStdout()` points `os.Stdout` at `/dev/tty` (fallback stderr) during `fzf.Run` so fzf never writes to protocol stdout. Exit 130 → "cancelled", 1 → "no profile selected".
 
 ### Flag rules (`validateRootArgs`)
 
 - Profile via positional arg or `-p` (only `-p` gets completion) — not both, neither empty.
-- `-r <region>` alone sets only `AWS_DEFAULT_REGION`; with a profile it is exported after `AWS_PROFILE`.
+- `-r <region>` alone sets only `AWS_DEFAULT_REGION`; with a profile it is exported after `AWS_PROFILE`. The region must pass `regionPattern`/`allDigits`, which match botocore's `validate_region_name`. Flag conflicts are reported before empty or invalid values.
 - `-u` unsets both vars and conflicts with a positional profile, `-p`, or `-r`.
 - `-c` prints `$AWS_PROFILE` (or `none`) and conflicts with a positional profile, `-p`, `-r`, or an enabled `-u`.
 - Explicit `false` values disable `-c` and `-u` for argument validation.

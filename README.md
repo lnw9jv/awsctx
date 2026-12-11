@@ -52,12 +52,14 @@ awsctx shell-init fish | source
 | `awsctx -` | Switch to previous profile |
 | `awsctx -c` | Print current profile |
 | `awsctx -u` | Unset `AWS_PROFILE` and `AWS_DEFAULT_REGION` |
-| `awsctx -r <region>` | Set `AWS_DEFAULT_REGION` (tab-completes all AWS regions) |
+| `awsctx -r <region>` | Set `AWS_DEFAULT_REGION` (tab-completes all AWS regions). Letters, digits, and inner hyphens, as the AWS CLI accepts, e.g. `us-east-1` |
 | `awsctx -p <profile> -r <region>` | Switch profile and set region in one command |
 | `awsctx list-profile` / `awsctx ls` | List all profiles with account IDs |
 | `awsctx shell-init zsh\|bash\|fish` | Print shell integration snippet |
 | `awsctx completion zsh\|bash\|fish` | Print completion script |
 | `awsctx --version` | Print version |
+
+If a profile name matches a subcommand such as `ls` or `help`, use `-p` even when other flags come first. For example, `awsctx -r us-east-1 -p ls` selects the `ls` profile and sets the region.
 
 ### Shell completion
 
@@ -74,7 +76,9 @@ awsctx completion fish > ~/.config/fish/completions/awsctx.fish
 
 ## How it works
 
-`awsctx` reads profiles from `~/.aws/config` (or `$AWS_CONFIG_FILE`). When you switch, it prints allowlisted `export`/`unset` operations to stdout. The shell wrapper parses those operations without evaluating their values as shell code, then applies them to the current shell. The previous profile is saved to `~/.cache/awsctx/previous`.
+`awsctx` reads profiles from `~/.aws/config` (or `$AWS_CONFIG_FILE`). In `AWS_CONFIG_FILE`, references of the form `$VAR` and `${VAR}` expand when the variable is set, and unset references stay in the path. A standalone `~` or a leading `~/` expands when your home directory is an absolute path. Forms such as `~user` stay literal.
+
+When you switch, `awsctx` prints allowlisted `export`/`unset` operations to stdout. The shell wrapper parses those operations without evaluating their values as shell code, then applies them to the current shell. The previous profile is saved to `~/.cache/awsctx/previous`.
 
 ## Requirements
 

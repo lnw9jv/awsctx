@@ -123,6 +123,84 @@ func TestRootRegionOnlyRejectsUnsafeRegion(t *testing.T) {
 	}
 }
 
+func TestValidateRootArgsRegionFormat(t *testing.T) {
+	resetRootFlags(t)
+	tests := []struct {
+		region  string
+		wantErr bool
+	}{
+		{"-h", true},
+		{"--help", true},
+		{" us-east-1", true},
+		{"us-east-1 ls", true},
+		{"us-east-", true},
+		{"us-east-1\n", true},
+		{"123", true},
+		{strings.Repeat("a", 64), true},
+		{"US-EAST-1", false},
+		{"us--east-1", false},
+		{"RegionOne", false},
+		{"a", false},
+		{strings.Repeat("a", 63), false},
+		{"us-east-1", false},
+		{"ap-southeast-7", false},
+		{"us-gov-west-1", false},
+		{"us-iso-east-1", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.region, func(t *testing.T) {
+			var stdout bytes.Buffer
+			testCmd := &cobra.Command{}
+			testCmd.SetOut(&stdout)
+			testCmd.Flags().StringVar(&regionFlag, "region", "", "")
+			if err := testCmd.Flags().Set("region", tt.region); err != nil {
+				t.Fatal(err)
+			}
+			err := validateRootArgs(testCmd, nil)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "invalid region") {
+					t.Errorf("validateRootArgs() error = %v, want invalid region error", err)
+				}
+			} else if err != nil {
+				t.Errorf("validateRootArgs() error = %v, want nil", err)
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want empty", stdout.String())
+			}
+		})
+	}
+}
+
+func TestValidateRootArgsReportsConflictsFirst(t *testing.T) {
+	tests := []struct {
+		name    string
+		set     func()
+		region  string
+		args    []string
+		wantErr string
+	}{
+		{"unset with bad region", func() { unsetFlag = true }, "us-east-", nil, "--unset cannot be combined"},
+		{"current with bad region", func() { currentFlag = true }, "us-east-", nil, "--current cannot be combined"},
+		{"unset with empty region", func() { unsetFlag = true }, "", nil, "--unset cannot be combined"},
+		{"unset with empty profile", func() { unsetFlag = true }, "us-east-1", []string{""}, "--unset cannot be combined"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetRootFlags(t)
+			tt.set()
+			testCmd := &cobra.Command{}
+			testCmd.Flags().StringVar(&regionFlag, "region", "", "")
+			if err := testCmd.Flags().Set("region", tt.region); err != nil {
+				t.Fatal(err)
+			}
+			err := validateRootArgs(testCmd, tt.args)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("validateRootArgs() error = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestRootDoesNotSavePreviousWhenOutputFails(t *testing.T) {
 	resetRootFlags(t)
 	configPath := filepath.Join(t.TempDir(), "config")
