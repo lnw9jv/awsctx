@@ -18,6 +18,11 @@ func writeOutput(w io.Writer, output string) error {
 	return nil
 }
 
+// Status is best-effort because the shell exports have already been written.
+func writeStatus(w io.Writer, message string) {
+	_, _ = io.WriteString(w, message)
+}
+
 func statusMessage(profile, region string, cleared bool) string {
 	switch {
 	case cleared:

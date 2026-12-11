@@ -2,7 +2,7 @@ package cmd
 
 import (
 	"fmt"
-	"io"
+	"slices"
 
 	"github.com/spf13/cobra"
 )
@@ -10,20 +10,32 @@ import (
 var shellInitCmd = &cobra.Command{
 	Use:       "shell-init [zsh|bash|fish]",
 	Short:     "Print shell integration snippet",
-	Args:      cobra.ExactArgs(1),
+	Args:      validateShellArg,
 	ValidArgs: []string{"zsh", "bash", "fish"},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		switch args[0] {
 		case "zsh", "bash":
-			_, err := io.WriteString(cmd.OutOrStdout(), ShellWrapperPosix)
-			return err
+			return writeOutput(cmd.OutOrStdout(), ShellWrapperPosix)
 		case "fish":
-			_, err := io.WriteString(cmd.OutOrStdout(), ShellWrapperFish)
-			return err
+			return writeOutput(cmd.OutOrStdout(), ShellWrapperFish)
 		default:
-			return fmt.Errorf("unsupported shell %q — use zsh, bash, or fish", args[0])
+			return unsupportedShellError(args[0])
 		}
 	},
+}
+
+func validateShellArg(cmd *cobra.Command, args []string) error {
+	if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+		return err
+	}
+	if !slices.Contains(cmd.ValidArgs, args[0]) {
+		return unsupportedShellError(args[0])
+	}
+	return nil
+}
+
+func unsupportedShellError(shell string) error {
+	return fmt.Errorf("unsupported shell %q — use zsh, bash, or fish", shell)
 }
 
 const ShellWrapperPosix = `

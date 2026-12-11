@@ -78,7 +78,7 @@ awsctx completion fish > ~/.config/fish/completions/awsctx.fish
 
 ## Requirements
 
-- Go 1.26.10 or newer to build. CI uses Go 1.27.3.
+- Go 1.26.12 or newer to build. CI uses the version in `go.mod`.
 - `~/.aws/config` with `[profile <name>]` sections
 
 The fuzzy picker uses [fzf](https://github.com/junegunn/fzf), embedded as a Go library and compiled into the binary — no separate `fzf` install is required.

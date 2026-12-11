@@ -63,6 +63,14 @@ def run_picker(binary, directory, defaults, key):
         os.close(master)
 
 
+try:
+    probe_master, probe_slave = pty.openpty()
+except OSError as error:
+    print(f"cannot open PTY: {error}", file=sys.stderr)
+    sys.exit(77)  # TestInteractivePicker handles an unavailable PTY.
+os.close(probe_master)
+os.close(probe_slave)
+
 with tempfile.TemporaryDirectory(prefix="awsctx-picker-") as temporary:
     directory = Path(temporary)
     (directory / "config").write_text("[profile dev]\n[profile prod]\n")

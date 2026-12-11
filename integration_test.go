@@ -3,6 +3,7 @@
 package main_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,12 +48,24 @@ func buildBinary(t *testing.T) string {
 }
 
 func TestInteractivePicker(t *testing.T) {
+	const ptyUnavailableExitCode = 77 // reported by tests/picker.py
+
+	missingTool := t.Skip
+	if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+		missingTool = t.Fatal
+	}
+
 	python, err := exec.LookPath("python3")
 	if err != nil {
-		t.Skip("python3 not installed, skipping PTY tests")
+		missingTool("python3 is required for the picker test:", err)
+		return
 	}
 	cmd := exec.CommandContext(t.Context(), python, "tests/picker.py", buildBinary(t))
 	if out, err := cmd.CombinedOutput(); err != nil {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == ptyUnavailableExitCode {
+			missingTool(strings.TrimSpace(string(out)))
+			return
+		}
 		t.Fatalf("interactive picker: %v\n%s", err, out)
 	}
 }
@@ -87,6 +100,106 @@ func TestSwitchByName(t *testing.T) {
 	}
 	if got, want := stderr.String(), "Switched to profile dev\n"; got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
+func closedReadPipe(t *testing.T) *os.File {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writer.Close() })
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return writer
+}
+
+func TestListWithBrokenStdout(t *testing.T) {
+	cfg := writeConfig(t, "[profile dev]\n[profile prod]\n")
+	cmd := exec.CommandContext(t.Context(), buildBinary(t), "ls")
+	cmd.Env = append(os.Environ(), "AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+t.TempDir())
+	cmd.Stdout = closedReadPipe(t)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	if !ok || exitErr.ExitCode() != 1 {
+		t.Fatalf("expected exit code 1, got %v", err)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestUsageOnInvalidInputOnly(t *testing.T) {
+	cfg := writeConfig(t, "[profile dev]\n")
+	tests := []struct {
+		name      string
+		args      []string
+		wantErr   string
+		wantUsage bool
+	}{
+		{"unknown profile", []string{"nosuch"}, `Error: profile "nosuch" not found`, false},
+		{"unknown flag", []string{"--bogus"}, "Error: unknown flag: --bogus", true},
+		{"too many arguments", []string{"a", "b"}, "Error: accepts at most 1 arg(s)", true},
+		{"unsupported shell init", []string{"shell-init", "sh"}, `Error: unsupported shell "sh"`, true},
+		{"unsupported completion", []string{"completion", "sh"}, `Error: unsupported shell "sh"`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), buildBinary(t), tt.args...)
+			cmd.Env = append(os.Environ(), "AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+t.TempDir())
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			exitErr, ok := errors.AsType[*exec.ExitError](err)
+			if !ok || exitErr.ExitCode() != 1 {
+				t.Fatalf("expected exit code 1, got %v", err)
+			}
+			if len(out) != 0 {
+				t.Errorf("stdout = %q, want empty", out)
+			}
+			if got := stderr.String(); !strings.HasPrefix(got, tt.wantErr) || strings.Contains(got, "\nUsage:") != tt.wantUsage {
+				t.Errorf("stderr = %q, want error prefix %q and usage = %v", got, tt.wantErr, tt.wantUsage)
+			}
+		})
+	}
+}
+
+func TestUnknownProfileWithBrokenStderr(t *testing.T) {
+	cfg := writeConfig(t, "[profile dev]\n")
+	cmd := exec.CommandContext(t.Context(), buildBinary(t), "nosuch")
+	cmd.Env = append(os.Environ(), "AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+t.TempDir())
+	cmd.Stderr = closedReadPipe(t)
+	out, err := cmd.Output()
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	if !ok || exitErr.ExitCode() != 1 {
+		t.Fatalf("expected exit code 1, got %v", err)
+	}
+	if len(out) != 0 {
+		t.Errorf("expected empty stdout, got %q", out)
+	}
+}
+
+func TestSwitchWithBrokenStderr(t *testing.T) {
+	bin := buildBinary(t)
+	cfg := writeConfig(t, "[profile dev]\n[profile prod]\n")
+	stateDir := t.TempDir()
+
+	cmd := exec.CommandContext(t.Context(), bin, "prod")
+	cmd.Env = append(os.Environ(), "AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+stateDir, "AWS_PROFILE=dev")
+	cmd.Stderr = closedReadPipe(t)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("switch with broken stderr: %v", err)
+	}
+	if got, want := string(out), "export AWS_PROFILE=prod\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if previous, err := os.ReadFile(filepath.Join(stateDir, "previous")); err != nil || string(previous) != "dev" {
+		t.Errorf("previous profile = %q, %v; want dev", previous, err)
 	}
 }
 

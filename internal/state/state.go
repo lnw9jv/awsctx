@@ -8,12 +8,18 @@ import (
 	"strings"
 )
 
-func DefaultDir() string {
+func DefaultDir() (string, error) {
 	if d := os.Getenv("AWSCTX_STATE_DIR"); d != "" {
-		return d
+		return d, nil
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".cache", "awsctx")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve previous profile directory: %w (set AWSCTX_STATE_DIR to override)", err)
+	}
+	if !filepath.IsAbs(home) {
+		return "", fmt.Errorf("resolve previous profile directory: home %q is not absolute (set AWSCTX_STATE_DIR to override)", home)
+	}
+	return filepath.Join(home, ".cache", "awsctx"), nil
 }
 
 func previousPath(dir string) string {

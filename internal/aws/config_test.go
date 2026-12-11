@@ -3,6 +3,8 @@ package aws_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/lnw9jv/awsctx/internal/aws"
@@ -15,6 +17,29 @@ func writeConfig(t *testing.T, content string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestLoadProfilesWithoutConfigPath(t *testing.T) {
+	_, err := aws.LoadProfiles("")
+	if err == nil || !strings.Contains(err.Error(), "AWS_CONFIG_FILE") {
+		t.Fatalf("expected config path guidance, got %v", err)
+	}
+}
+
+func TestConfigPathWithRelativeHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not resolve home from HOME")
+	}
+	t.Setenv("HOME", ".")
+	t.Setenv("AWS_CONFIG_FILE", "")
+	if path := aws.ConfigPath(); path != "" {
+		t.Errorf("ConfigPath() = %q, want empty", path)
+	}
+
+	t.Setenv("AWS_CONFIG_FILE", "config")
+	if path := aws.ConfigPath(); path != "config" {
+		t.Errorf("ConfigPath() = %q, want config", path)
+	}
 }
 
 func TestLoadProfiles(t *testing.T) {

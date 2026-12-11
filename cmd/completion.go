@@ -1,15 +1,11 @@
 package cmd
 
-import (
-	"fmt"
-
-	"github.com/spf13/cobra"
-)
+import "github.com/spf13/cobra"
 
 var completionCmd = &cobra.Command{
 	Use:       "completion [zsh|bash|fish]",
 	Short:     "Generate shell completion script",
-	Args:      cobra.ExactArgs(1),
+	Args:      validateShellArg,
 	ValidArgs: []string{"zsh", "bash", "fish"},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		switch args[0] {
@@ -20,7 +16,7 @@ var completionCmd = &cobra.Command{
 		case "fish":
 			return rootCmd.GenFishCompletion(cmd.OutOrStdout(), true)
 		default:
-			return fmt.Errorf("unsupported shell %q — use zsh, bash, or fish", args[0])
+			return unsupportedShellError(args[0])
 		}
 	},
 }

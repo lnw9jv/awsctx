@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"strings"
+	"os/signal"
+	"syscall"
 
 	awscfg "github.com/lnw9jv/awsctx/internal/aws"
 	"github.com/lnw9jv/awsctx/internal/picker"
@@ -23,13 +25,20 @@ var rootCmd = &cobra.Command{
 	Short: "Switch AWS profiles",
 	Long:  "awsctx — switch AWS_PROFILE like kubectx.\nRun 'awsctx shell-init zsh|bash|fish' to set up shell integration.",
 	Args:  validateRootArgs,
+	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		// Argument validation has passed. Execute reports runtime errors without usage.
+		// A subcommand with its own PersistentPreRun replaces this hook: set the same flags there.
+		cmd.SilenceErrors = true
+		cmd.SilenceUsage = true
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		stdout := cmd.OutOrStdout()
 		if unsetFlag {
 			if err := writeOutput(stdout, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION\n"); err != nil {
 				return err
 			}
-			return writeOutput(cmd.ErrOrStderr(), statusMessage("", "", true))
+			writeStatus(cmd.ErrOrStderr(), statusMessage("", "", true))
+			return nil
 		}
 		if currentFlag {
 			profile := os.Getenv("AWS_PROFILE")
@@ -43,33 +52,29 @@ var rootCmd = &cobra.Command{
 			target = args[0]
 		}
 		if target == "-" {
-			prev, err := state.GetPrevious(state.DefaultDir())
+			dir, err := state.DefaultDir()
 			if err != nil {
 				return err
 			}
-			target = prev // falls through to switchProfile, which validates it still exists
+			prev, err := state.GetPrevious(dir)
+			if err != nil {
+				return err
+			}
+			target = prev
 		}
 		if target == "" && regionFlag != "" {
-			if err := writeOutput(stdout, fmt.Sprintf("export AWS_DEFAULT_REGION=%s\n", regionFlag)); err != nil {
-				return err
-			}
-			return writeOutput(cmd.ErrOrStderr(), statusMessage("", regionFlag, false))
-		}
-		if target != "" {
-			profileOutput, err := profileExport(target, nil)
+			output, err := regionExport(regionFlag)
 			if err != nil {
 				return err
 			}
-			var output strings.Builder
-			output.WriteString(profileOutput)
-			if regionFlag != "" {
-				fmt.Fprintf(&output, "export AWS_DEFAULT_REGION=%s\n", regionFlag)
-			}
-			if err := writeOutput(stdout, output.String()); err != nil {
+			if err := writeOutput(stdout, output); err != nil {
 				return err
 			}
-			savePreviousProfile(target, cmd.ErrOrStderr())
-			return writeOutput(cmd.ErrOrStderr(), statusMessage(target, regionFlag, false))
+			writeStatus(cmd.ErrOrStderr(), statusMessage("", regionFlag, false))
+			return nil
+		}
+		if target != "" {
+			return switchProfile(target, regionFlag, nil, stdout, cmd.ErrOrStderr())
 		}
 		profiles, err := awscfg.LoadProfiles(awscfg.ConfigPath())
 		if err != nil {
@@ -79,20 +84,7 @@ var rootCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		profileOutput, err := profileExport(selected, profiles)
-		if err != nil {
-			return err
-		}
-		var output strings.Builder
-		output.WriteString(profileOutput)
-		if regionFlag != "" {
-			fmt.Fprintf(&output, "export AWS_DEFAULT_REGION=%s\n", regionFlag)
-		}
-		if err := writeOutput(stdout, output.String()); err != nil {
-			return err
-		}
-		savePreviousProfile(selected, cmd.ErrOrStderr())
-		return writeOutput(cmd.ErrOrStderr(), statusMessage(selected, regionFlag, false))
+		return switchProfile(selected, regionFlag, profiles, stdout, cmd.ErrOrStderr())
 	},
 }
 
@@ -134,8 +126,14 @@ func validateRootArgs(cmd *cobra.Command, args []string) error {
 }
 
 func Execute(version string) {
+	// Handle closed output pipes as write errors, including during Cobra error reporting.
+	signal.Ignore(syscall.SIGPIPE)
 	rootCmd.Version = version
-	if err := rootCmd.Execute(); err != nil {
+	if cmd, err := rootCmd.ExecuteC(); err != nil {
+		// Cobra has already reported errors raised before PersistentPreRun.
+		if cmd.SilenceErrors && !errors.Is(err, syscall.EPIPE) {
+			writeStatus(cmd.ErrOrStderr(), "Error: "+err.Error()+"\n")
+		}
 		os.Exit(1)
 	}
 }

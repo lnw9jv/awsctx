@@ -11,14 +11,23 @@ import (
 	"github.com/lnw9jv/awsctx/cmd"
 )
 
+func lookPathOrSkip(t *testing.T, name string) string {
+	t.Helper()
+	path, err := exec.LookPath(name)
+	if err != nil {
+		if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+			t.Fatalf("%s is required with AWSCTX_REQUIRE_TOOLS=1: %v", name, err)
+		}
+		t.Skipf("%s unavailable: %v", name, err)
+	}
+	return path
+}
+
 // TestShellInitFishTranslatesExports actually runs the wrapper under fish to
 // prove it sets real shell variables, rather than just checking the source
 // text. This is what would have caught the "=" vs space-separated set bug.
 func TestShellInitFishTranslatesExports(t *testing.T) {
-	fishPath, err := exec.LookPath("fish")
-	if err != nil {
-		t.Skip("fish not installed, skipping")
-	}
+	fishPath := lookPathOrSkip(t, "fish")
 
 	dir := t.TempDir()
 	fakeAwsctx := filepath.Join(dir, "awsctx")
@@ -53,10 +62,7 @@ func TestShellInitPosixRejectsCommandInjection(t *testing.T) {
 
 	for _, shell := range shells {
 		t.Run(shell.name, func(t *testing.T) {
-			shellPath, err := exec.LookPath(shell.name)
-			if err != nil {
-				t.Skipf("%s not installed, skipping", shell.name)
-			}
+			shellPath := lookPathOrSkip(t, shell.name)
 
 			dir := t.TempDir()
 			sentinel := filepath.Join(dir, "injected")
@@ -90,10 +96,7 @@ func TestShellInitPosixRejectsCommandInjection(t *testing.T) {
 }
 
 func TestShellInitFishAllowsOnlyAWSContextVariables(t *testing.T) {
-	fishPath, err := exec.LookPath("fish")
-	if err != nil {
-		t.Skip("fish not installed, skipping")
-	}
+	fishPath := lookPathOrSkip(t, "fish")
 
 	dir := t.TempDir()
 	fakeAwsctx := filepath.Join(dir, "awsctx")
@@ -130,10 +133,7 @@ printf 'VALUES:%s|%s|%s|%s\n' "$AWSCTX_UNRELATED" "$AWSCTX_KEEP" "$AWS_PROFILE" 
 }
 
 func TestShellInitFishTreatsMetacharactersAsData(t *testing.T) {
-	fishPath, err := exec.LookPath("fish")
-	if err != nil {
-		t.Skip("fish not installed, skipping")
-	}
+	fishPath := lookPathOrSkip(t, "fish")
 
 	tests := []struct {
 		name  string
@@ -203,10 +203,7 @@ func TestShellInitPassesThroughNonSwitchOutput(t *testing.T) {
 
 	for _, shell := range shells {
 		t.Run(shell.name, func(t *testing.T) {
-			shellPath, err := exec.LookPath(shell.name)
-			if err != nil {
-				t.Skipf("%s not installed, skipping", shell.name)
-			}
+			shellPath := lookPathOrSkip(t, shell.name)
 
 			dir := t.TempDir()
 			fakeAwsctx := filepath.Join(dir, "awsctx")
@@ -252,10 +249,7 @@ func TestShellInitTreatsArgumentsAfterDoubleDashAsProfiles(t *testing.T) {
 
 	for _, shell := range shells {
 		t.Run(shell.name, func(t *testing.T) {
-			shellPath, err := exec.LookPath(shell.name)
-			if err != nil {
-				t.Skipf("%s not installed, skipping", shell.name)
-			}
+			shellPath := lookPathOrSkip(t, shell.name)
 
 			dir := t.TempDir()
 			fakeAwsctx := filepath.Join(dir, "awsctx")

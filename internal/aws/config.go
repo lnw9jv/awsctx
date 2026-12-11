@@ -2,6 +2,7 @@ package aws
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ func ConfigPath() string {
 		return p
 	}
 	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	if err != nil || !filepath.IsAbs(home) {
 		return ""
 	}
 	return filepath.Join(home, ".aws", "config")
@@ -47,6 +48,9 @@ func accountID(keys map[string]string) string {
 // [default] → Profile{Name:"default"}, [profile foo] → Profile{Name:"foo"}.
 // Other sections (e.g. [sso-session foo]) are ignored.
 func LoadProfileDetails(configPath string) ([]Profile, error) {
+	if configPath == "" {
+		return nil, errors.New("cannot locate AWS config: set AWS_CONFIG_FILE or an absolute HOME")
+	}
 	f, err := os.Open(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read AWS config %s: %w", configPath, err)
@@ -54,8 +58,8 @@ func LoadProfileDetails(configPath string) ([]Profile, error) {
 	defer f.Close()
 
 	var profiles []Profile
-	var name string             // current profile name, "" when current section isn't a profile
-	var keys map[string]string  // keys of the current profile section
+	var name string            // current profile name, "" when current section isn't a profile
+	var keys map[string]string // keys of the current profile section
 	flush := func() {
 		if name != "" {
 			profiles = append(profiles, Profile{Name: name, AccountID: accountID(keys)})
