@@ -127,25 +127,25 @@ func TestValidateRootArgsRegionFormat(t *testing.T) {
 	resetRootFlags(t)
 	tests := []struct {
 		region  string
-		wantErr bool
+		wantErr string
 	}{
-		{"-h", true},
-		{"--help", true},
-		{" us-east-1", true},
-		{"us-east-1 ls", true},
-		{"us-east-", true},
-		{"us-east-1\n", true},
-		{"123", true},
-		{strings.Repeat("a", 64), true},
-		{"US-EAST-1", false},
-		{"us--east-1", false},
-		{"RegionOne", false},
-		{"a", false},
-		{strings.Repeat("a", 63), false},
-		{"us-east-1", false},
-		{"ap-southeast-7", false},
-		{"us-gov-west-1", false},
-		{"us-iso-east-1", false},
+		{"-h", "use letters"},
+		{"--help", "use letters"},
+		{" us-east-1", "use letters"},
+		{"us-east-1 ls", "use letters"},
+		{"us-east-", "use letters"},
+		{"us-east-1\n", "use letters"},
+		{"123", "cannot be all digits"},
+		{strings.Repeat("a", 64), "use letters"},
+		{"US-EAST-1", ""},
+		{"us--east-1", ""},
+		{"RegionOne", ""},
+		{"a", ""},
+		{strings.Repeat("a", 63), ""},
+		{"us-east-1", ""},
+		{"ap-southeast-7", ""},
+		{"us-gov-west-1", ""},
+		{"us-iso-east-1", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.region, func(t *testing.T) {
@@ -157,9 +157,9 @@ func TestValidateRootArgsRegionFormat(t *testing.T) {
 				t.Fatal(err)
 			}
 			err := validateRootArgs(testCmd, nil)
-			if tt.wantErr {
-				if err == nil || !strings.Contains(err.Error(), "invalid region") {
-					t.Errorf("validateRootArgs() error = %v, want invalid region error", err)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("validateRootArgs() error = %v, want error containing %q", err, tt.wantErr)
 				}
 			} else if err != nil {
 				t.Errorf("validateRootArgs() error = %v, want nil", err)

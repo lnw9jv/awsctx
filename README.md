@@ -52,7 +52,7 @@ awsctx shell-init fish | source
 | `awsctx -` | Switch to previous profile |
 | `awsctx -c` | Print current profile |
 | `awsctx -u` | Unset `AWS_PROFILE` and `AWS_DEFAULT_REGION` |
-| `awsctx -r <region>` | Set `AWS_DEFAULT_REGION` (tab-completes all AWS regions). Letters, digits, and inner hyphens, as the AWS CLI accepts, e.g. `us-east-1` |
+| `awsctx -r <region>` | Set `AWS_DEFAULT_REGION` (tab-completes all AWS regions). Up to 63 letters, digits, and inner hyphens, not all digits, as the AWS CLI accepts, e.g. `us-east-1` |
 | `awsctx -p <profile> -r <region>` | Switch profile and set region in one command |
 | `awsctx list-profile` / `awsctx ls` | List all profiles with account IDs |
 | `awsctx shell-init zsh\|bash\|fish` | Print shell integration snippet |
@@ -82,7 +82,7 @@ When you switch, `awsctx` prints allowlisted `export`/`unset` operations to stdo
 
 ## Requirements
 
-- Go 1.26.12 or newer to build. CI uses the version in `go.mod`.
+- Go 1.26.12 or newer to build (the version in `go.mod`).
 - `~/.aws/config` with `[profile <name>]` sections
 
 The fuzzy picker uses [fzf](https://github.com/junegunn/fzf), embedded as a Go library and compiled into the binary — no separate `fzf` install is required.

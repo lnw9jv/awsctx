@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,18 +25,23 @@ func lookPathOrSkip(t *testing.T, name string) string {
 	return path
 }
 
+func fakeAwsctxDir(t *testing.T, script string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "awsctx"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // TestShellInitFishTranslatesExports actually runs the wrapper under fish to
 // prove it sets real shell variables, rather than just checking the source
 // text. This is what would have caught the "=" vs space-separated set bug.
 func TestShellInitFishTranslatesExports(t *testing.T) {
 	fishPath := lookPathOrSkip(t, "fish")
 
-	dir := t.TempDir()
-	fakeAwsctx := filepath.Join(dir, "awsctx")
-	script := "#!/bin/sh\necho 'export AWS_PROFILE=dev'\necho 'export AWS_DEFAULT_REGION=us-east-1'\n"
-	if err := os.WriteFile(fakeAwsctx, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	script := "echo 'export AWS_PROFILE=dev'\necho 'export AWS_DEFAULT_REGION=us-east-1'\n"
+	dir := fakeAwsctxDir(t, script)
 
 	fishScript := cmd.ShellWrapperFish + "\nawsctx\necho $AWS_PROFILE\necho $AWS_DEFAULT_REGION\n"
 	c := exec.CommandContext(t.Context(), fishPath, "--no-config", "-c", fishScript)
@@ -64,17 +71,13 @@ func TestShellInitPosixRejectsCommandInjection(t *testing.T) {
 		t.Run(shell.name, func(t *testing.T) {
 			shellPath := lookPathOrSkip(t, shell.name)
 
-			dir := t.TempDir()
-			sentinel := filepath.Join(dir, "injected")
+			sentinel := filepath.Join(t.TempDir(), "injected")
 			value := "dev; touch " + sentinel
-			fakeAwsctx := filepath.Join(dir, "awsctx")
-			script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q %q\n",
+			script := fmt.Sprintf("printf '%%s\\n' %q %q\n",
 				"export AWS_PROFILE="+value,
 				"export AWS_DEFAULT_REGION=us-east-1",
 			)
-			if err := os.WriteFile(fakeAwsctx, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			dir := fakeAwsctxDir(t, script)
 
 			shellScript := cmd.ShellWrapperPosix + "\nawsctx\nprintf '%s\\n' \"$AWS_PROFILE\" \"$AWS_DEFAULT_REGION\"\n"
 			args := append(shell.args, shellScript)
@@ -98,16 +101,11 @@ func TestShellInitPosixRejectsCommandInjection(t *testing.T) {
 func TestShellInitFishAllowsOnlyAWSContextVariables(t *testing.T) {
 	fishPath := lookPathOrSkip(t, "fish")
 
-	dir := t.TempDir()
-	fakeAwsctx := filepath.Join(dir, "awsctx")
-	script := "#!/bin/sh\n" +
-		"echo 'export AWS_PROFILE=dev'\n" +
+	script := "echo 'export AWS_PROFILE=dev'\n" +
 		"echo 'export AWS_DEFAULT_REGION=us-east-1'\n" +
 		"echo 'export AWSCTX_UNRELATED=changed'\n" +
 		"echo 'unset AWSCTX_KEEP'\n"
-	if err := os.WriteFile(fakeAwsctx, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	dir := fakeAwsctxDir(t, script)
 
 	fishScript := cmd.ShellWrapperFish + `
 set -gx AWSCTX_UNRELATED original
@@ -145,14 +143,10 @@ func TestShellInitFishTreatsMetacharactersAsData(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			sentinel := filepath.Join(dir, "injected")
+			sentinel := filepath.Join(t.TempDir(), "injected")
 			value := strings.ReplaceAll(tt.value, "{sentinel}", sentinel)
-			fakeAwsctx := filepath.Join(dir, "awsctx")
-			script := "#!/bin/sh\nprintf '%s\\n' \"$AWSCTX_TEST_OUTPUT\"\n"
-			if err := os.WriteFile(fakeAwsctx, []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			script := "printf '%s\\n' \"$AWSCTX_TEST_OUTPUT\"\n"
+			dir := fakeAwsctxDir(t, script)
 
 			fishScript := cmd.ShellWrapperFish + "\nawsctx\nprintf '%s\\n' \"$AWS_PROFILE\"\n"
 			c := exec.CommandContext(t.Context(), fishPath, "--no-config", "-c", fishScript)
@@ -174,138 +168,239 @@ func TestShellInitFishTreatsMetacharactersAsData(t *testing.T) {
 	}
 }
 
-func TestShellInitPassesThroughNonSwitchOutput(t *testing.T) {
-	shells := []struct {
-		name    string
-		args    []string
-		wrapper string
-		script  string
-	}{
-		{
-			name:    "bash",
-			args:    []string{"--noprofile", "--norc", "-c"},
-			wrapper: cmd.ShellWrapperPosix,
-			script:  "awsctx --current\nawsctx --current=1\nawsctx -v\nawsctx __complete --profile ''\nprintf 'REGION:%s\\n' \"$AWS_DEFAULT_REGION\"\n",
-		},
-		{
-			name:    "zsh",
-			args:    []string{"-f", "-c"},
-			wrapper: cmd.ShellWrapperPosix,
-			script:  "awsctx --current\nawsctx --current=1\nawsctx -v\nawsctx __complete --profile ''\nprintf 'REGION:%s\\n' \"$AWS_DEFAULT_REGION\"\n",
-		},
-		{
-			name:    "fish",
-			args:    []string{"--no-config", "-c"},
-			wrapper: cmd.ShellWrapperFish,
-			script:  "awsctx --current\nawsctx --current=1\nawsctx -v\nawsctx __complete --profile ''\nprintf 'REGION:%s\\n' \"$AWS_DEFAULT_REGION\"\n",
-		},
-	}
+var wrapperShells = []struct {
+	name, bin string
+	args      []string
+	wrapper   string
+}{
+	{name: "bash", bin: "bash", args: []string{"--noprofile", "--norc", "-c"}, wrapper: cmd.ShellWrapperPosix},
+	{name: "zsh", bin: "zsh", args: []string{"-f", "-c"}, wrapper: cmd.ShellWrapperPosix},
+	{name: "fish", bin: "fish", args: []string{"--no-config", "-c"}, wrapper: cmd.ShellWrapperFish},
+	// Interactive options users commonly set must not change how the wrapper reads arguments.
+	{name: "zsh-globsubst", bin: "zsh", args: []string{"-f", "-o", "globsubst", "-c"}, wrapper: cmd.ShellWrapperPosix},
+	{name: "bash-nocasematch", bin: "bash", args: []string{"--noprofile", "--norc", "-O", "nocasematch", "-c"}, wrapper: cmd.ShellWrapperPosix},
+}
 
-	for _, shell := range shells {
+type wrapperTest struct {
+	args       []string
+	fakeOutput string
+	wantStdout string
+}
+
+func runWrapperTests(t *testing.T, tests []wrapperTest) {
+	t.Helper()
+	for _, shell := range wrapperShells {
 		t.Run(shell.name, func(t *testing.T) {
-			shellPath := lookPathOrSkip(t, shell.name)
+			shellPath := lookPathOrSkip(t, shell.bin)
 
-			dir := t.TempDir()
-			fakeAwsctx := filepath.Join(dir, "awsctx")
-			fakeScript := "#!/bin/sh\nprintf '%s\\n' 'export AWS_DEFAULT_REGION=hijacked'\n"
-			if err := os.WriteFile(fakeAwsctx, []byte(fakeScript), 0o755); err != nil {
-				t.Fatal(err)
+			fakeScript := `printf '%s\000' "$@" >&2
+printf '%s\n' "$FAKE_OUTPUT"
+`
+			dir := fakeAwsctxDir(t, fakeScript)
+
+			forward := `"$@"`
+			if shell.bin == "fish" {
+				forward = "$argv"
 			}
-
-			shellScript := shell.wrapper + "\n" + shell.script
-			args := append(shell.args, shellScript)
-			c := exec.CommandContext(t.Context(), shellPath, args...)
-			c.Env = append(os.Environ(),
-				"PATH="+dir+":"+os.Getenv("PATH"),
-				"AWS_DEFAULT_REGION=safe",
-			)
-			out, err := c.CombinedOutput()
-			if err != nil {
-				t.Fatalf("%s exited with error: %v\noutput:\n%s", shell.name, err, out)
-			}
-
-			want := "export AWS_DEFAULT_REGION=hijacked\n" +
-				"export AWS_DEFAULT_REGION=hijacked\n" +
-				"export AWS_DEFAULT_REGION=hijacked\n" +
-				"export AWS_DEFAULT_REGION=hijacked\n" +
-				"REGION:safe\n"
-			if got := string(out); got != want {
-				t.Errorf("non-switch output was interpreted\ngot:  %q\nwant: %q", got, want)
+			script := shell.wrapper + "\nawsctx " + forward + `
+printf 'PROFILE:%s REGION:%s\n' "$AWS_PROFILE" "$AWS_DEFAULT_REGION"
+`
+			for _, tt := range tests {
+				t.Run(fmt.Sprintf("%q", tt.args), func(t *testing.T) {
+					args := append(shell.args, script, "--")
+					c := exec.CommandContext(t.Context(), shellPath, append(args, tt.args...)...)
+					// Only the fake awsctx is on PATH. Flag parsing must not require wc.
+					c.Env = append(os.Environ(),
+						"PATH="+dir,
+						"AWS_PROFILE=original",
+						"AWS_DEFAULT_REGION=safe",
+						"FAKE_OUTPUT="+tt.fakeOutput,
+					)
+					// NUL separates arguments even when a value contains spaces or newlines.
+					var stderr strings.Builder
+					c.Stderr = &stderr
+					out, err := c.Output()
+					if err != nil {
+						t.Fatalf("%s: %v\n%s", shell.name, err, stderr.String())
+					}
+					gotArgs := strings.Split(strings.TrimSuffix(stderr.String(), "\x00"), "\x00")
+					if !slices.Equal(gotArgs, tt.args) {
+						t.Errorf("forwarded %q, want %q", gotArgs, tt.args)
+					}
+					if want := tt.wantStdout; string(out) != want {
+						t.Errorf("got %q, want %q", out, want)
+					}
+				})
 			}
 		})
 	}
 }
 
-func TestShellInitAppliesExplicitSelections(t *testing.T) {
-	shells := []struct {
-		name    string
-		args    []string
-		wrapper string
-	}{
-		{name: "bash", args: []string{"--noprofile", "--norc", "-c"}, wrapper: cmd.ShellWrapperPosix},
-		{name: "zsh", args: []string{"-f", "-c"}, wrapper: cmd.ShellWrapperPosix},
-		{name: "fish", args: []string{"--no-config", "-c"}, wrapper: cmd.ShellWrapperFish},
+func TestShellInitPassesThroughNonSwitchOutput(t *testing.T) {
+	commands := [][]string{
+		{"--current"},
+		{"--current=1"},
+		{"-v"},
+		{"-uh"},
+		{"-uv"},
+		{"-hp", "x"},
+		{"-hv=false"},
+		{"-vh=0"},
+		{"-hc=false"},
+		{"--version=true"},
+		{"--help=1"},
+		{"__complete", "--profile", ""},
+		{"__completeNoDesc", "-c=false", "-p", ""},
+		{"ls", "-c=false"},
+		{"-c=false", "__complete", "-p", ""},
+		{"-r", "us-east-1", "ls"},
+		{"-c=false", "help"},
+		{"-r", "us-east-1", "list-profile"},
+		{"-p", "x", "completion", "zsh"},
+		{"-u=false", "shell-init", "fish"},
+		{"-cc"},
+		{"-cu=false"},
+		{"-u-c"},
+		{"-cc=false", "-c"},
+		{"-c", "-pc=false"},
+		{"-uc"},
+		{"-ctest.x"},
+		{"-ctest.c=false"},
+		{"-test.p", "-c"},
+		{"-ptest.c", "-h"},
+		{"-cp", "__complete", "-c=false", "-p", ""},
+		{"-cr", "__completeNoDesc", "-c=false", "-p", ""},
+		{"-cp", "-p", "-r", "__completeNoDesc", "-c=false", "-p", ""},
+		{"-cp", "--profile", "--region", "__complete", "-c=false", "-p", ""},
+		{"-pcorp", "-c"},
+		{"-r", "us-east-1", "-c"},
+		{"-p", "dev", "-h"},
+		{"-p", "team dev", "-h"},
 	}
-
-	for _, shell := range shells {
-		t.Run(shell.name, func(t *testing.T) {
-			shellPath := lookPathOrSkip(t, shell.name)
-
-			dir := t.TempDir()
-			fakeAwsctx := filepath.Join(dir, "awsctx")
-			fakeScript := `#!/bin/sh
-case "$1:$2:$3" in
-  --:--current:) printf '%s\n' 'export AWS_PROFILE=--current' ;;
-  -p:ls:) printf '%s\n' 'export AWS_PROFILE=ls' ;;
-  -p:-c:) printf '%s\n' 'export AWS_PROFILE=-c' ;;
-  -p:-h:|--profile:-h:) printf '%s\n' 'export AWS_PROFILE=-h' ;;
-  -r:-v:) printf '%s\n' 'export AWS_DEFAULT_REGION=-v' ;;
-  --region:--version:) printf '%s\n' 'export AWS_DEFAULT_REGION=--version' ;;
-  -r:us-east-1:-c|-p:dev:-h) printf '%s\n' 'export AWS_PROFILE=passthrough' ;;
-  *) exit 1 ;;
-esac
-`
-			if err := os.WriteFile(fakeAwsctx, []byte(fakeScript), 0o755); err != nil {
-				t.Fatal(err)
-			}
-
-			shellScript := shell.wrapper + `
-awsctx -- --current
-printf 'PROFILE:%s\n' "$AWS_PROFILE"
-awsctx -p ls
-printf 'PROFILE:%s\n' "$AWS_PROFILE"
-awsctx -p -c
-printf 'PROFILE:%s\n' "$AWS_PROFILE"
-awsctx -p -h
-printf 'PROFILE:%s\n' "$AWS_PROFILE"
-awsctx -p ls
-awsctx --profile -h
-printf 'PROFILE:%s\n' "$AWS_PROFILE"
-awsctx -r -v
-printf 'REGION:%s\n' "$AWS_DEFAULT_REGION"
-awsctx --region --version
-printf 'REGION:%s\n' "$AWS_DEFAULT_REGION"
-awsctx -r us-east-1 -c
-printf 'PROFILE:%s\n' "$AWS_PROFILE"
-awsctx -p dev -h
-printf 'PROFILE:%s\n' "$AWS_PROFILE"
-`
-			args := append(shell.args, shellScript)
-			c := exec.CommandContext(t.Context(), shellPath, args...)
-			c.Env = append(os.Environ(),
-				"PATH="+dir+":"+os.Getenv("PATH"),
-				"AWS_PROFILE=original",
-			)
-			out, err := c.CombinedOutput()
-			if err != nil {
-				t.Fatalf("%s exited with error: %v\noutput:\n%s", shell.name, err, out)
-			}
-			want := "PROFILE:--current\nPROFILE:ls\nPROFILE:-c\nPROFILE:-h\nPROFILE:-h\nREGION:-v\nREGION:--version\n" +
-				"export AWS_PROFILE=passthrough\nPROFILE:-h\n" +
-				"export AWS_PROFILE=passthrough\nPROFILE:-h\n"
-			if got := string(out); got != want {
-				t.Errorf("explicit argument handling\ngot:  %q\nwant: %q", got, want)
-			}
+	const output = "export AWS_DEFAULT_REGION=hijacked"
+	var tests []wrapperTest
+	for _, args := range commands {
+		tests = append(tests, wrapperTest{
+			args:       args,
+			fakeOutput: output,
+			wantStdout: output + "\nPROFILE:original REGION:safe\n",
 		})
 	}
+	runWrapperTests(t, tests)
+}
+
+func runBashWrapper(t *testing.T, fakeScript, script string) string {
+	t.Helper()
+	bash := lookPathOrSkip(t, "bash")
+	dir := fakeAwsctxDir(t, fakeScript)
+	c := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-c", cmd.ShellWrapperPosix+"\n"+script)
+	c.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+func TestShellInitPosixRestoresNocasematch(t *testing.T) {
+	out := runBashWrapper(t, `printf '%s\n' 'export AWS_PROFILE=Ls'`, `
+shopt -s nocasematch; awsctx Ls; shopt -q nocasematch && echo on
+shopt -u nocasematch; awsctx Ls; shopt -q nocasematch || echo off
+`)
+	if out != "on\noff\n" {
+		t.Fatalf("nocasematch not restored: got %q", out)
+	}
+}
+
+func TestShellInitBashKeepsNocasematchDuringCommand(t *testing.T) {
+	// Observe the option before the wrapper can run any cleanup.
+	out := runBashWrapper(t, `kill -USR1 "$PPID"`, `
+shopt -s nocasematch
+trap 'shopt -q nocasematch && echo on' USR1
+awsctx --help
+`)
+	if out != "on\n" {
+		t.Fatalf("nocasematch during command: got %q", out)
+	}
+}
+
+func TestShellInitBashMatchesProtocolCaseExactly(t *testing.T) {
+	out := runBashWrapper(t, `printf '%s\n' 'unset aws_profile' 'export aws_default_region=changed'`, `
+shopt -s nocasematch
+export AWS_PROFILE=original AWS_DEFAULT_REGION=safe
+awsctx dev
+printf '%s/%s\n' "$AWS_PROFILE" "$AWS_DEFAULT_REGION"
+`)
+	if want := "unset aws_profile\nexport aws_default_region=changed\noriginal/safe\n"; out != want {
+		t.Fatalf("got %q, want %q", out, want)
+	}
+}
+
+func TestShellInitFishAvoidsGroupsOnlyOption(t *testing.T) {
+	// string match --groups-only (-g) needs fish 3.4; without it -c detection fails on older fish.
+	groupsOnly := regexp.MustCompile(`\bstring match([ \t]+--?[a-zA-Z-]+)*[ \t]+(--groups-only|-[a-zA-Z]*g[a-zA-Z]*)([ \t\n]|$)`)
+	for _, tt := range []struct {
+		command string
+		want    bool
+	}{
+		{"string match --regex", false},
+		{"string match -q --regex -- text", false},
+		{"string match -rg -- text", true},
+		{"string match -q -g -- text", true},
+		{"string match --regex --groups-only", true},
+	} {
+		if groupsOnly.MatchString(tt.command) != tt.want {
+			t.Errorf("groups-only detection for %q: want %t", tt.command, tt.want)
+		}
+	}
+	if groupsOnly.MatchString(cmd.ShellWrapperFish) {
+		t.Error("fish wrapper uses string match --groups-only, which fish < 3.4 lacks")
+	}
+}
+
+func TestShellInitAppliesExplicitSelections(t *testing.T) {
+	tests := []struct {
+		args                            []string
+		output, wantProfile, wantRegion string
+	}{
+		{[]string{"--", "--current"}, "export AWS_PROFILE=--current", "--current", "safe"},
+		{[]string{"-p", "team dev"}, "export AWS_PROFILE=team dev", "team dev", "safe"},
+		{[]string{"-p", "ls"}, "export AWS_PROFILE=ls", "ls", "safe"},
+		{[]string{"-p", "-c"}, "export AWS_PROFILE=-c", "-c", "safe"},
+		{[]string{"-p", "-h"}, "export AWS_PROFILE=-h", "-h", "safe"},
+		{[]string{"--profile", "-h"}, "export AWS_PROFILE=-h", "-h", "safe"},
+		{[]string{"-r", "-v"}, "export AWS_DEFAULT_REGION=-v", "original", "-v"},
+		{[]string{"--region", "--version"}, "export AWS_DEFAULT_REGION=--version", "original", "--version"},
+		{[]string{"-r", "us-east-1", "-p", "ls"}, "export AWS_PROFILE=ls\nexport AWS_DEFAULT_REGION=us-east-1", "ls", "us-east-1"},
+		{[]string{"-pcorp"}, "export AWS_PROFILE=corp", "corp", "safe"},
+		// A positional profile containing c is not a short-flag group.
+		{[]string{"corp"}, "export AWS_PROFILE=corp", "corp", "safe"},
+		// Cobra matches subcommands case-sensitively, so Ls is a profile.
+		{[]string{"Ls"}, "export AWS_PROFILE=Ls", "Ls", "safe"},
+		{[]string{"-r", "us-east-1", "Ls"}, "export AWS_PROFILE=Ls\nexport AWS_DEFAULT_REGION=us-east-1", "Ls", "us-east-1"},
+		{[]string{"-cc=false"}, "export AWS_PROFILE=picked", "picked", "safe"},
+		{[]string{"-uc=false"}, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION", "", ""},
+		{[]string{"-test.c", "dev"}, "export AWS_PROFILE=dev", "dev", "safe"},
+		{[]string{"-utest.c"}, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION", "", ""},
+		{[]string{"-utest.\nc"}, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION", "", ""},
+		{[]string{"-test.hv", "dev"}, "export AWS_PROFILE=dev", "dev", "safe"},
+		{[]string{"-uh=false"}, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION", "", ""},
+		{[]string{"-uv=0"}, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION", "", ""},
+		{[]string{"-uhh=F"}, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION", "", ""},
+		{[]string{"-h", "-v", "--help=false", "--version=false", "-u"}, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION", "", ""},
+		{[]string{"-phv"}, "export AWS_PROFILE=hv", "hv", "safe"},
+		{[]string{"-cp", "-p", "-c=false"}, "export AWS_PROFILE=-p", "-p", "safe"},
+		{[]string{"-cp", "-h", "--current=F"}, "export AWS_PROFILE=-h", "-h", "safe"},
+		{[]string{"-cr", "-r", "-c=false"}, "export AWS_DEFAULT_REGION=grouped", "original", "grouped"},
+		{[]string{"-c", "-cc=0"}, "export AWS_PROFILE=picked", "picked", "safe"},
+	}
+	var cases []wrapperTest
+	for _, tt := range tests {
+		cases = append(cases, wrapperTest{
+			args:       tt.args,
+			fakeOutput: tt.output,
+			wantStdout: fmt.Sprintf("PROFILE:%s REGION:%s\n", tt.wantProfile, tt.wantRegion),
+		})
+	}
+	runWrapperTests(t, cases)
 }

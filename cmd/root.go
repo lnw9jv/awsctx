@@ -126,8 +126,11 @@ func validateRootArgs(cmd *cobra.Command, args []string) error {
 	if hasRegion && regionFlag == "" {
 		return fmt.Errorf("--region cannot be empty")
 	}
-	if hasRegion && (!regionPattern.MatchString(regionFlag) || allDigits.MatchString(regionFlag)) {
+	if hasRegion && !regionPattern.MatchString(regionFlag) {
 		return fmt.Errorf("invalid region %q: use letters, digits, and inner hyphens, up to 63 characters (e.g. us-east-1)", regionFlag)
+	}
+	if hasRegion && allDigits.MatchString(regionFlag) {
+		return fmt.Errorf("invalid region %q: region cannot be all digits", regionFlag)
 	}
 	return nil
 }

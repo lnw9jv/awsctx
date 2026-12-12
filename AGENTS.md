@@ -14,7 +14,7 @@ go vet ./...                                     # no lint target
 
 `make install` moves the binary to /usr/local/bin — only when asked. Go: the version in `go.mod` or newer.
 
-**Test tools.** Locally, shell tests skip if `bash`, `zsh`, or `fish` is unavailable. The picker test skips if `python3` is missing or its initial PTY check fails. CI uses Bash from the Ubuntu runner and installs `zsh`, `fish`, and `python3`. CI sets `AWSCTX_REQUIRE_TOOLS=1` so missing tools or an unavailable PTY fail the tests. Use `AWSCTX_REQUIRE_TOOLS=1 make test-integration` to run with the same requirement locally, or `go test -v` to see skips.
+**Test tools.** Shell tests skip if `bash`, `zsh`, or `fish` is unavailable. The picker test skips if `python3` is missing or its initial PTY check fails. The repo has no CI workflow, so run `AWSCTX_REQUIRE_TOOLS=1 make test-integration` before committing: it makes missing tools or an unavailable PTY fail the tests instead of skipping them. Use `go test -v` to see skips.
 
 ## How it works
 
@@ -22,13 +22,18 @@ A child process can't change its parent shell's env, so `awsctx` prints lines on
 
 - `export AWS_PROFILE=…` · `export AWS_DEFAULT_REGION=…` · `unset AWS_PROFILE` · `unset AWS_DEFAULT_REGION`
 
-Any other line is printed back to the user. Passthrough (output not parsed): `completion`, `shell-init`, `list-profile`/`ls`, `help`, `__complete`/`__completeNoDesc` (Cobra's completion entry points), `-c`, `-h`, `-v`. The wrappers skip the value after `-p`/`--profile`/`-r`/`--region`, so `awsctx -p -h` switches to profile `-h` instead of passing through.
+Any other line is printed back to the user. Passthrough (output not parsed): `completion`, `shell-init`, `list-profile`/`ls`, `help`, `__complete`/`__completeNoDesc` (Cobra's completion entry points), `-c` (also inside a short-flag group such as `-cc`, before any `p`, `r`, `=` or `test.`), `-h`, `-v`. The last value of each of `-c`, `-h` and `-v` wins independently, including in short-flag groups. For example, `-hv=false` still shows help and `-uh=false` unsets both variables. The wrappers scan the arguments twice.
+
+The **discovery pass** mirrors Cobra's `stripFlags`: it stops at `--` or the first positional, and a subcommand name there means passthrough. It skips the next argument after any 2-byte short flag without `=` except `-c`/`-u` (including `-h`, `-v` and unknown flags, because Cobra registers help and version after discovery) and after any long flag without `=` except `--current`/`--unset`. It does not expand short-flag groups.
+
+The **value pass** mirrors pflag: it skips the values of `-p`/`--profile`/`-r`/`--region` and of a group whose first `p` or `r` is its last character (`-cp` takes the next argument; in `-crp` the `r` takes `p` as its value), passes `-h`/`-v` through, and decides `-c`. While scanning short flags, pflag ignores the rest of the group from `test.` onward. This applies only during the value pass. For example, `awsctx -test.c dev` selects `dev` and `awsctx -utest.c` unsets both variables. The command `awsctx -p -h` selects profile `-h` and `awsctx -cp -p -c=false` selects profile `-p`.
 
 ### stdout contract (critical)
 
 - On switch paths stdout carries only the four lines above. Errors and best-effort status messages go to stderr. Use `writeStatus` for status messages and warnings after writing exports.
 - Values land verbatim in the env. `validateExportValue` (`cmd/output.go`) rejects control characters — a newline would smuggle in a second line. Every new exported value must pass through it. `profileExport` and `regionExport` validate their values before building export lines.
 - A new variable means updating both wrappers (POSIX and fish) and their tests.
+- The POSIX wrapper must hold under zsh `globsubst` and bash `nocasematch`: quote every expansion, including assignments. When `nocasematch` is enabled, `awsctx` disables it only in a subshell that runs `_awsctx_passthrough`. Interrupting the command leaves the parent shell unchanged. The wrapper tests run under both options.
 
 ### Layout
 

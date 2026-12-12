@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 var integrationBinary string
@@ -485,6 +487,109 @@ func TestProfileFlagPrevious(t *testing.T) {
 	got := run("prod", "--profile", "-")
 	if got != "export AWS_PROFILE=dev" {
 		t.Errorf("expected 'export AWS_PROFILE=dev', got %q", got)
+	}
+}
+
+// Probe each shell independently. An unavailable locale can silently fall back to C.
+func utf8Locale(t *testing.T, path string, args []string) string {
+	t.Helper()
+	check := `x=é; printf %s "${#x}"`
+	if filepath.Base(path) == "fish" {
+		check = "string length -- é"
+	}
+	for _, loc := range []string{"C.UTF-8", "en_US.UTF-8"} {
+		probe := exec.CommandContext(t.Context(), path, append(args, check)...)
+		probe.Env = append(os.Environ(), "LC_ALL="+loc)
+		if out, err := probe.Output(); err == nil && strings.TrimSpace(string(out)) == "1" {
+			return loc
+		}
+	}
+	if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+		t.Fatalf("no working UTF-8 locale for %s", path)
+	}
+	t.Skipf("no working UTF-8 locale for %s", path)
+	return ""
+}
+
+func TestShellCompletionPreservesProfile(t *testing.T) {
+	bin := buildBinary(t)
+	// A completion candidate that the switch parser would consume.
+	cfg := writeConfig(t, "[profile unset AWS_PROFILE]\n")
+	baseEnv := append(os.Environ(),
+		// Exercise byte counting without external utilities, including for invalid UTF-8.
+		"PATH="+filepath.Dir(bin),
+		"AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+t.TempDir(),
+		"AWS_PROFILE=original",
+	)
+	for _, shell := range []struct {
+		name    string
+		args    []string
+		forward string
+	}{
+		{"bash", []string{"--noprofile", "--norc", "-c"}, `"$@"`},
+		{"zsh", []string{"-f", "-c"}, `"$@"`},
+		{"fish", []string{"--no-config", "-c"}, "$argv"},
+	} {
+		t.Run(shell.name, func(t *testing.T) {
+			path, err := exec.LookPath(shell.name)
+			if err != nil {
+				if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+					t.Fatal(err)
+				}
+				t.Skip(err)
+			}
+			initCmd := exec.CommandContext(t.Context(), bin, "shell-init", shell.name)
+			initCmd.Env = baseEnv
+			wrapper, err := initCmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			script := string(wrapper) + "\nawsctx " + shell.forward + `
+printf 'PROFILE:%s\n' "$AWS_PROFILE"
+`
+			for _, prefix := range [][]string{
+				{"-cp", "-h", "-r"},
+				{"-cp", "-v", "-r"},
+				{"-cp", "--help", "-r"},
+				{"-cp", "--version", "-r"},
+				{"-cp", "-p", "-r"},
+				{"-cp", "-x", "-r"},
+				// Cobra skips dev after the two-byte flag -@. Later, pflag reads -@ as the value of -cp.
+				{"-cp", "-@", "dev"},
+				{"-cp", "-\xff", "dev"},
+				// Cobra does not skip the next argument when a flag contains =.
+				{"-cp", "-="},
+				{"-cp", "-é"},
+				{"-cp", "-中"},
+			} {
+				name := strings.Join(prefix, " ")
+				t.Run(name, func(t *testing.T) {
+					env := baseEnv
+					// Only non-ASCII arguments need a multibyte locale, including invalid UTF-8.
+					if strings.IndexFunc(name, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+						env = append(slices.Clip(baseEnv), "LC_ALL="+utf8Locale(t, path, shell.args))
+					}
+					args := append(prefix, "__completeNoDesc", "-c=false", "-p", "")
+					direct := exec.CommandContext(t.Context(), bin, args...)
+					direct.Env = env
+					out, err := direct.Output()
+					if err != nil || !strings.Contains(string(out), "unset AWS_PROFILE\n") {
+						t.Fatalf("expected completion candidate, got %q, err %v", out, err)
+					}
+					// Bash and Zsh use -- as $0. Fish uses it to end option parsing.
+					shellArgs := append(shell.args, script, "--")
+					cmd := exec.CommandContext(t.Context(), path, append(shellArgs, args...)...)
+					cmd.Env = env
+					var stderr strings.Builder
+					cmd.Stderr = &stderr
+					got, err := cmd.Output()
+					want := string(out) + "PROFILE:original\n"
+					if err != nil || string(got) != want {
+						t.Fatalf("got %q, want %q, err %v\nstderr: %s", got, want, err, stderr.String())
+					}
+				})
+			}
+		})
 	}
 }
 
