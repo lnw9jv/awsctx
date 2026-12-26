@@ -28,6 +28,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install fish
       - run: test -z "$(gofmt -l .)"
+      - run: ruby tests/skill.rb
       - run: go vet -tags integration ./...
       - run: make test-integration
         env:

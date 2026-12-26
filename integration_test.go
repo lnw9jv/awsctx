@@ -1097,3 +1097,138 @@ func TestEmptyPositionalProfileFails(t *testing.T) {
 		t.Errorf("stderr = %q, want empty-profile error", stderr.String())
 	}
 }
+
+func TestSkillBashSwitch(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
+	}
+	doc, err := os.ReadFile("skills/awsctx/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, found := strings.Cut(string(doc), "```bash\n")
+	script, _, closed := strings.Cut(rest, "\n```")
+	if !found || !closed {
+		t.Fatal("missing Bash example")
+	}
+	cfg := writeConfig(t, "[profile dev]\n[profile old]\n[profile \"team dev\"]\n[profile \"ops $HOME *; $(echo test)\"]\n")
+	for _, tc := range []struct {
+		name, profile, setup string
+		success              bool
+	}{
+		{"real wrapper", "dev", "", true},
+		{"spaces", "team dev", "", true},
+		{"shell metacharacters", "ops $HOME *; $(echo test)", "", true},
+		{"empty profile", "", "", false},
+		{"init fails after output", "dev", `awsctx() { command awsctx "$@"; return 1; }`, false},
+		{"empty init", "dev", `awsctx() { :; }`, false},
+		{"wrong profile", "dev", `awsctx() { echo 'awsctx() { export AWS_PROFILE=old; }'; }`, false},
+		{"switch fails", "dev", `awsctx() { echo 'awsctx() { export AWS_PROFILE=dev; return 1; }'; }`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", tc.setup+"\n"+script+"\necho reached:\"$AWS_PROFILE\"", "skill", tc.profile)
+			cmd.Env = append(os.Environ(), "PATH="+filepath.Dir(buildBinary(t))+":"+os.Getenv("PATH"),
+				"AWS_PROFILE=old", "AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+t.TempDir())
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.success || strings.Contains(string(out), "reached:") != tc.success ||
+				(tc.success && !strings.HasSuffix(string(out), "reached:"+tc.profile+"\n")) {
+				t.Fatalf("unexpected script result: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+func TestSkillsInstall(t *testing.T) {
+	want, err := os.ReadFile("skills/awsctx/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	run := func(t *testing.T, home string, success bool, args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), buildBinary(t), append([]string{"skills", "install"}, args...)...)
+		cmd.Env = append(os.Environ(), "HOME="+home, "AWSCTX_SHELL=1")
+		if out, err := cmd.CombinedOutput(); (err == nil) != success {
+			t.Fatalf("install %v: %v\n%s", args, err, out)
+		}
+	}
+	run(t, home, false, "--agent", "unknown")
+	run(t, home, false, "extra")
+	run(t, "relative", false)
+	run(t, "", false)
+	for agent, dir := range map[string]string{
+		"": ".agents", "codex": ".agents", "claude-code": ".claude",
+		"antigravity": ".gemini/config", "continue": ".continue",
+		"cline": ".agents", "cursor": ".agents", "gemini-cli": ".agents",
+		"github-copilot": ".agents", "kiro-cli": ".agents", "opencode": ".agents",
+		"roo": ".agents", "windsurf": ".agents",
+	} {
+		t.Run("install-"+agent, func(t *testing.T) {
+			home := t.TempDir()
+			var args []string
+			if agent != "" {
+				args = []string{"--agent", agent}
+			}
+			path := filepath.Join(home, dir, "skills", "awsctx", "SKILL.md")
+			run(t, home, true, args...)
+			run(t, home, true, args...)
+			if got, err := os.ReadFile(path); err != nil || string(got) != string(want) {
+				t.Fatalf("bundled skill mismatch at %s: %v", path, err)
+			}
+			if err := os.WriteFile(path, []byte("custom"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			run(t, home, false, args...)
+			if got, err := os.ReadFile(path); err != nil || string(got) != "custom" {
+				t.Fatalf("custom skill changed at %s: %v", path, err)
+			}
+		})
+	}
+	other := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(other, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	run(t, other, false)
+	if files, err := os.ReadDir(outside); err != nil || len(files) != 0 {
+		t.Fatalf("unexpected writes outside home: %v, %v", files, err)
+	}
+}
+
+func TestSkillsCommand(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		code int
+		want string
+	}{
+		{"skills", 0, "Available Commands:"},
+		{"skills --help", 0, "Available Commands:"},
+		{"skills instal", 1, "unknown command"},
+		{"skills typo install", 1, "unknown command"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), buildBinary(t), strings.Fields(tc.args)...)
+			cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState.ExitCode() != tc.code || !strings.Contains(string(out), tc.want) {
+				t.Fatalf("want exit %d and %q, got %v\n%s", tc.code, tc.want, err, out)
+			}
+		})
+	}
+}
+
+func TestSkillsAgentCompletion(t *testing.T) {
+	for _, command := range []string{"__complete", "__completeNoDesc"} {
+		t.Run(command, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), buildBinary(t), command, "skills", "install", "--agent", "")
+			cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+			const want = "antigravity\nclaude-code\ncline\ncodex\ncontinue\ncursor\ngemini-cli\ngithub-copilot\nkiro-cli\nopencode\nroo\nwindsurf\n:4\n"
+			if out, err := cmd.Output(); err != nil || string(out) != want {
+				t.Errorf("got %q, err %v, want %q", out, err, want)
+			}
+		})
+	}
+}

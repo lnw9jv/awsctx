@@ -63,6 +63,73 @@ eval "$(awsctx shell-init zsh)"   # or bash
 awsctx shell-init fish | source
 ```
 
+### Agent skill (optional)
+
+The [awsctx skill](skills/awsctx/SKILL.md) helps coding agents select
+AWS profiles and regions. Install the CLI separately. A switch in an agent's
+shell cannot change your terminal's environment.
+
+#### Install from the binary (offline)
+
+Run one of these commands as your normal user. The skill matches the installed
+CLI version and requires no Node.js or network access.
+
+```bash
+awsctx skills install                     # Codex, ~/.agents/skills/awsctx/
+awsctx skills install --agent claude-code # Claude Code, ~/.claude/skills/awsctx/
+```
+
+Use the same agent ID for `awsctx skills install --agent` and `npx skills add -a`.
+Agents sharing a directory need only one installation. The offline installer
+uses these default locations under your home directory.
+
+| Agent ID | Skills directory |
+|---|---|
+| `codex` (default), `cline`, `cursor`, `gemini-cli`, `github-copilot`, `kiro-cli`, `opencode`, `roo`, `windsurf` | `~/.agents/skills` |
+| `claude-code` | `~/.claude/skills` |
+| `antigravity` | `~/.gemini/config/skills` |
+| `continue` | `~/.continue/skills` |
+
+Running the command again leaves an identical file alone. To update a different
+`SKILL.md`, move the existing file aside first. If you have an AWS profile
+named `skills`, select it with `awsctx -p skills`.
+
+#### Install with the Skills CLI
+
+With Node.js and npm installed, choose the agent you use. These commands
+install a user-wide copy from the repository's default branch, which may
+differ from your CLI release.
+
+```bash
+npx skills add lnw9jv/awsctx --skill awsctx -g -a codex --copy
+npx skills add lnw9jv/awsctx --skill awsctx -g -a claude-code --copy
+```
+
+From the repository root, replace `lnw9jv/awsctx` with `.` to install from the
+local checkout. After installation, start a new session and ask the agent to
+list your AWS profiles with awsctx.
+
+#### Install from a release archive
+
+Download `awsctx_1.2.3_skills.tar.gz` and `checksums.txt` from the same
+[release](https://github.com/lnw9jv/awsctx/releases). Replace the example
+version below and set `dest` to the skills directory from the table above.
+This replaces any existing awsctx skill at that destination.
+
+```bash
+bash -ec '
+archive=awsctx_1.2.3_skills.tar.gz
+dest="$HOME/.agents/skills"
+grep -F "  $archive" checksums.txt | shasum -a 256 -c -
+mkdir -p "$dest"
+tar -xzf "$archive" -C "$dest" awsctx/SKILL.md
+'
+```
+
+From a source checkout, copy the `skills/awsctx` directory into
+your agent’s skills directory instead. Start a new agent session
+and ask it to list your AWS profiles with awsctx.
+
 ## Usage
 
 | Command | Description |
@@ -77,6 +144,7 @@ awsctx shell-init fish | source
 | `awsctx -p <profile> -r <region>` | Switch profile and set region in one command |
 | `awsctx list-profile` / `awsctx ls` | List all profiles with account IDs |
 | `awsctx shell-init zsh\|bash\|fish` | Print shell integration snippet |
+| `awsctx skills install [--agent <id>]` | Install the bundled agent skill |
 | `awsctx completion zsh\|bash\|fish` | Print completion script |
 | `awsctx --version` | Print version |
 

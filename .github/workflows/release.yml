@@ -51,9 +51,17 @@ jobs:
               if [[ "$os/$arch" == linux/amd64 ]]; then
                 version=$("$check/awsctx" --version)
                 [[ "$version" == "awsctx version ${GITHUB_REF_NAME#v}" ]]
+                HOME="$check" "$check/awsctx" skills install
+                cmp skills/awsctx/SKILL.md "$check/.agents/skills/awsctx/SKILL.md"
               fi
             done
           done
+          archive="dist/awsctx_${GITHUB_REF_NAME#v}_skills.tar.gz"
+          tar -czf "$archive" LICENSE -C skills awsctx/SKILL.md
+          mkdir "$check/skills"
+          tar -xzf "$archive" -C "$check/skills"
+          cmp skills/awsctx/SKILL.md "$check/skills/awsctx/SKILL.md"
+          cmp LICENSE "$check/skills/LICENSE"
           cd dist
           sha256sum -- *.tar.gz > checksums.txt
           sha256sum -c checksums.txt
