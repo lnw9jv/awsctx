@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 func DefaultDir() (string, error) {
@@ -58,7 +57,8 @@ func GetPrevious(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	profile := strings.TrimSpace(string(b))
+	// Spaces can be part of a profile name, so return the value as saved.
+	profile := string(b)
 	if profile == "" {
 		return "", errors.New("previous profile state is empty")
 	}

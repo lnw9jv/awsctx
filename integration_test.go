@@ -8,10 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 var integrationBinary string
@@ -32,6 +30,14 @@ func TestMain(m *testing.M) {
 		_ = os.RemoveAll(dir)
 		os.Exit(1)
 	}
+
+	// Keep the developer's AWS settings and saved state out of the tests.
+	for _, name := range []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWSCTX_SHELL", "AWSCTX_PREVIOUS"} {
+		os.Unsetenv(name)
+	}
+	os.Setenv("AWSCTX_STATE_DIR", filepath.Join(dir, "state"))
+	os.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+	os.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
 
 	code := m.Run()
 	if err := os.RemoveAll(dir); err != nil && code == 0 {
@@ -297,11 +303,21 @@ func TestSwitchPreviousStateErrors(t *testing.T) {
 			name: "empty",
 			setup: func(t *testing.T, stateDir string) {
 				t.Helper()
-				if err := os.WriteFile(filepath.Join(stateDir, "previous"), []byte(" \n\t"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(stateDir, "previous"), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			},
 			wantError: "previous profile state is empty",
+		},
+		{
+			name: "control characters",
+			setup: func(t *testing.T, stateDir string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(stateDir, "previous"), []byte(" \n\t"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantError: "profile contains control characters",
 		},
 		{
 			name: "unreadable",
@@ -490,45 +506,54 @@ func TestProfileFlagPrevious(t *testing.T) {
 	}
 }
 
-// Probe each shell independently. An unavailable locale can silently fall back to C.
-func utf8Locale(t *testing.T, path string, args []string) string {
-	t.Helper()
-	check := `x=é; printf %s "${#x}"`
-	if filepath.Base(path) == "fish" {
-		check = "string length -- é"
+func TestExportedExitCodeNeedsShellWrapper(t *testing.T) {
+	cfg := writeConfig(t, "[profile dev]\n[profile prod]\n")
+	const exported = 10
+	tests := []struct {
+		name     string
+		args     []string
+		wrapped  bool
+		wantCode int
+		wantOut  string
+	}{
+		{"switch", []string{"prod"}, true, exported, "export AWS_PROFILE=prod\nexport AWSCTX_PREVIOUS=dev\nstatus Switched to profile prod\n"},
+		{"switch to current profile", []string{"dev"}, true, exported, "export AWS_PROFILE=dev\nexport AWSCTX_PREVIOUS=\nstatus Switched to profile dev\n"},
+		{"region", []string{"-r", "us-east-1"}, true, exported, "export AWS_DEFAULT_REGION=us-east-1\nstatus Switched to region us-east-1\n"},
+		{"unset", []string{"-u"}, true, exported, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION\nexport AWSCTX_PREVIOUS=dev\nstatus Cleared AWS profile and region\n"},
+		{"current", []string{"-c"}, true, 0, "dev\n"},
+		{"unknown profile", []string{"nosuch"}, true, 1, ""},
+		{"switch without wrapper", []string{"prod"}, false, 0, "export AWS_PROFILE=prod\n"},
+		{"unset without wrapper", []string{"-u"}, false, 0, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION\n"},
 	}
-	for _, loc := range []string{"C.UTF-8", "en_US.UTF-8"} {
-		probe := exec.CommandContext(t.Context(), path, append(args, check)...)
-		probe.Env = append(os.Environ(), "LC_ALL="+loc)
-		if out, err := probe.Output(); err == nil && strings.TrimSpace(string(out)) == "1" {
-			return loc
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), buildBinary(t), tt.args...)
+			cmd.Env = append(os.Environ(), "AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+t.TempDir(), "AWS_PROFILE=dev")
+			if tt.wrapped {
+				cmd.Env = append(cmd.Env, "AWSCTX_SHELL=1")
+			}
+			out, _ := cmd.Output()
+			if got := cmd.ProcessState.ExitCode(); got != tt.wantCode {
+				t.Errorf("exit code = %d, want %d", got, tt.wantCode)
+			}
+			if string(out) != tt.wantOut {
+				t.Errorf("stdout = %q, want %q", out, tt.wantOut)
+			}
+		})
 	}
-	if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
-		t.Fatalf("no working UTF-8 locale for %s", path)
-	}
-	t.Skipf("no working UTF-8 locale for %s", path)
-	return ""
 }
 
-func TestShellCompletionPreservesProfile(t *testing.T) {
+// runInShells runs a script after loading the real wrapper around the real binary.
+func runInShells(t *testing.T, config, script, want string) {
+	t.Helper()
 	bin := buildBinary(t)
-	// A completion candidate that the switch parser would consume.
-	cfg := writeConfig(t, "[profile unset AWS_PROFILE]\n")
-	baseEnv := append(os.Environ(),
-		// Exercise byte counting without external utilities, including for invalid UTF-8.
-		"PATH="+filepath.Dir(bin),
-		"AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+t.TempDir(),
-		"AWS_PROFILE=original",
-	)
 	for _, shell := range []struct {
-		name    string
-		args    []string
-		forward string
+		name string
+		args []string
 	}{
-		{"bash", []string{"--noprofile", "--norc", "-c"}, `"$@"`},
-		{"zsh", []string{"-f", "-c"}, `"$@"`},
-		{"fish", []string{"--no-config", "-c"}, "$argv"},
+		{"bash", []string{"--noprofile", "--norc", "-c"}},
+		{"zsh", []string{"-f", "-c"}},
+		{"fish", []string{"--no-config", "-c"}},
 	} {
 		t.Run(shell.name, func(t *testing.T) {
 			path, err := exec.LookPath(shell.name)
@@ -538,58 +563,283 @@ func TestShellCompletionPreservesProfile(t *testing.T) {
 				}
 				t.Skip(err)
 			}
-			initCmd := exec.CommandContext(t.Context(), bin, "shell-init", shell.name)
-			initCmd.Env = baseEnv
-			wrapper, err := initCmd.Output()
+			wrapper, err := exec.CommandContext(t.Context(), bin, "shell-init", shell.name).Output()
 			if err != nil {
 				t.Fatal(err)
 			}
-			script := string(wrapper) + "\nawsctx " + shell.forward + `
-printf 'PROFILE:%s\n' "$AWS_PROFILE"
-`
-			for _, prefix := range [][]string{
-				{"-cp", "-h", "-r"},
-				{"-cp", "-v", "-r"},
-				{"-cp", "--help", "-r"},
-				{"-cp", "--version", "-r"},
-				{"-cp", "-p", "-r"},
-				{"-cp", "-x", "-r"},
-				// Cobra skips dev after the two-byte flag -@. Later, pflag reads -@ as the value of -cp.
-				{"-cp", "-@", "dev"},
-				{"-cp", "-\xff", "dev"},
-				// Cobra does not skip the next argument when a flag contains =.
-				{"-cp", "-="},
-				{"-cp", "-é"},
-				{"-cp", "-中"},
-			} {
-				name := strings.Join(prefix, " ")
-				t.Run(name, func(t *testing.T) {
-					env := baseEnv
-					// Only non-ASCII arguments need a multibyte locale, including invalid UTF-8.
-					if strings.IndexFunc(name, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
-						env = append(slices.Clip(baseEnv), "LC_ALL="+utf8Locale(t, path, shell.args))
-					}
-					args := append(prefix, "__completeNoDesc", "-c=false", "-p", "")
-					direct := exec.CommandContext(t.Context(), bin, args...)
-					direct.Env = env
-					out, err := direct.Output()
-					if err != nil || !strings.Contains(string(out), "unset AWS_PROFILE\n") {
-						t.Fatalf("expected completion candidate, got %q, err %v", out, err)
-					}
-					// Bash and Zsh use -- as $0. Fish uses it to end option parsing.
-					shellArgs := append(shell.args, script, "--")
-					cmd := exec.CommandContext(t.Context(), path, append(shellArgs, args...)...)
-					cmd.Env = env
-					var stderr strings.Builder
-					cmd.Stderr = &stderr
-					got, err := cmd.Output()
-					want := string(out) + "PROFILE:original\n"
-					if err != nil || string(got) != want {
-						t.Fatalf("got %q, want %q, err %v\nstderr: %s", got, want, err, stderr.String())
-					}
-				})
+			cmd := exec.CommandContext(t.Context(), path, append(shell.args, string(wrapper)+"\n"+script)...)
+			cmd.Env = append(os.Environ(),
+				"PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"AWS_CONFIG_FILE="+writeConfig(t, config), "AWSCTX_STATE_DIR="+t.TempDir())
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil || string(out) != want {
+				t.Errorf("got %q, err %v\nwant %q\nstderr: %s", out, err, want, stderr.String())
 			}
 		})
+	}
+}
+
+func TestShellWrapperFollowsBinary(t *testing.T) {
+	// The last profile makes completion print a line that looks like an operation.
+	config := "[profile ls]\n[profile corp]\n[profile -h]\n[profile \"unset AWS_PROFILE\"]\n"
+	table := "  NAME               ACCOUNT ID\n  ls                 -\n* corp               -\n  -h                 -\n  unset AWS_PROFILE  -\n"
+	runInShells(t, config, `
+awsctx -p ls; echo "1:$AWS_PROFILE"
+awsctx -pcorp; echo "2:$AWS_PROFILE"
+awsctx -c
+awsctx ls
+awsctx -r us-east-1 ls # rejected: ls has no -r flag
+awsctx -cp -h -r __completeNoDesc -c=false -p ""; echo "3:$AWS_PROFILE"
+awsctx -p -h; echo "4:$AWS_PROFILE"
+awsctx -r us-east-1 -p ls; echo "5:$AWS_PROFILE $AWS_DEFAULT_REGION"
+awsctx nosuch; echo "6:$AWS_PROFILE"
+awsctx -uh=false; echo "7:$AWS_PROFILE$AWS_DEFAULT_REGION"
+`, "1:ls\n2:corp\ncorp\n"+table+
+		"-\nls\ncorp\n-h\nunset AWS_PROFILE\n:4\n3:corp\n"+
+		"4:-h\n5:ls us-east-1\n6:ls\n7:\n")
+}
+
+func TestPreviousProfileIsPerShell(t *testing.T) {
+	config := "[profile alpha]\n[profile beta]\n[profile gamma]\n[profile delta]\n"
+	runInShells(t, config, `
+awsctx alpha
+awsctx beta
+env -u AWSCTX_PREVIOUS -u AWSCTX_SHELL AWS_PROFILE=gamma awsctx delta # another terminal
+awsctx -; echo "$AWS_PROFILE"
+awsctx -; echo "$AWS_PROFILE"
+awsctx -u; echo "none:$AWS_PROFILE"
+awsctx -; echo "$AWS_PROFILE"
+`, "export AWS_PROFILE=delta\nalpha\nbeta\nnone:\nbeta\n")
+}
+
+func TestPreviousProfileInNewShell(t *testing.T) {
+	config := "[profile alpha]\n[profile beta]\n[profile gamma]\n[profile delta]\n"
+	// "env awsctx" runs the binary without the wrapper, like another terminal.
+	const otherTerminal = "env -u AWSCTX_PREVIOUS AWS_PROFILE=gamma awsctx delta\n"
+	const otherOutput = "export AWS_PROFILE=delta\n"
+	tests := []struct{ name, script, want string }{
+		{"not switched yet", otherTerminal + `awsctx -; echo "$AWS_PROFILE"`, otherOutput + "gamma\n"},
+		{"first switch", "awsctx alpha\n" + otherTerminal + `awsctx - || echo none; echo "$AWS_PROFILE"`,
+			otherOutput + "none\nalpha\n"},
+		{"first switch keeps the current profile", "export AWS_PROFILE=alpha\nawsctx alpha\n" + otherTerminal + `awsctx - || echo none; echo "$AWS_PROFILE"`,
+			otherOutput + "none\nalpha\n"},
+		{"second switch", "awsctx alpha\nawsctx beta\nawsctx beta\n" + otherTerminal + `awsctx -; echo "$AWS_PROFILE"`,
+			otherOutput + "alpha\n"},
+		{"switch after unset", "awsctx alpha\nawsctx -u\nawsctx beta\n" + otherTerminal + `awsctx -; echo "$AWS_PROFILE"`,
+			otherOutput + "alpha\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { runInShells(t, config, tt.script, tt.want) })
+	}
+}
+
+func TestShellWrapperSucceedsWhenNothingToUnset(t *testing.T) {
+	// The first -u ends by exporting AWSCTX_PREVIOUS. The second ends by unsetting a missing variable.
+	runInShells(t, "", "awsctx -u && echo one\nawsctx -u && echo two", "one\ntwo\n")
+}
+
+func TestFishUnsetKeepsUniversalVariables(t *testing.T) {
+	fish, err := exec.LookPath("fish")
+	if err != nil {
+		if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
+	}
+	bin := buildBinary(t)
+	cfg := writeConfig(t, "[profile dev]\n[profile prod]\n")
+	const report = `
+echo "rc=$status profile=$AWS_PROFILE region=$AWS_DEFAULT_REGION"
+set -qU AWS_PROFILE; and echo "universal profile"
+set -qU AWS_DEFAULT_REGION; and echo "universal region"
+true`
+	const profileWarning = "warning: AWS_PROFILE=prod is still set by a fish universal variable. To remove it from all shells: set -eU AWS_PROFILE\n"
+	const shadowedProfileWarning = "warning: AWS_PROFILE is set by a fish universal variable. To remove it from all shells: set -eU AWS_PROFILE\n"
+	const regionWarning = "warning: AWS_DEFAULT_REGION=eu-west-1 is still set by a fish universal variable. To remove it from all shells: set -eU AWS_DEFAULT_REGION\n"
+	tests := []struct{ name, script, want, warnings string }{
+		{"hidden by a switch", "set -Ux AWS_PROFILE prod; awsctx dev; awsctx -u",
+			"rc=1 profile=dev region=\nuniversal profile\n", shadowedProfileWarning},
+		{"only universal", "set -Ux AWS_PROFILE prod; set -Ux AWS_DEFAULT_REGION eu-west-1; awsctx -u",
+			"rc=1 profile=prod region=eu-west-1\nuniversal profile\nuniversal region\n", profileWarning + regionWarning},
+		{"profile only, region cleared", "set -Ux AWS_PROFILE prod; awsctx dev -r us-east-1; awsctx -u",
+			"rc=1 profile=dev region=us-east-1\nuniversal profile\n", shadowedProfileWarning},
+		{"not exported", "set -U AWS_PROFILE prod; awsctx dev; awsctx -u",
+			"rc=0 profile=prod region=\nuniversal profile\n", ""},
+		{"no universal", "awsctx dev -r us-east-1; awsctx -u", "rc=0 profile= region=\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Universal variables are saved in the config directory. --no-config would disable them.
+			home := t.TempDir()
+			cmd := exec.CommandContext(t.Context(), fish, "-c", "awsctx shell-init fish | source; "+tt.script+report)
+			cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, "XDG_DATA_HOME="+home, "XDG_CACHE_HOME="+home,
+				"PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"AWS_CONFIG_FILE="+cfg, "AWSCTX_STATE_DIR="+t.TempDir())
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil || string(out) != tt.want {
+				t.Errorf("got %q, err %v, want %q\nstderr: %s", out, err, tt.want, stderr.String())
+			}
+			gotStderr := stderr.String()
+			if strings.HasPrefix(gotStderr, "Switched to profile ") {
+				_, gotStderr, _ = strings.Cut(gotStderr, "\n")
+			}
+			wantStderr := tt.warnings
+			if wantStderr == "" {
+				wantStderr = "Cleared AWS profile and region\n"
+			}
+			if gotStderr != wantStderr {
+				t.Errorf("stderr = %q, want %q", gotStderr, wantStderr)
+			}
+		})
+	}
+}
+
+func TestFishLocalShadowingFailsSwitchAndUnset(t *testing.T) {
+	fish, err := exec.LookPath("fish")
+	if err != nil {
+		if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
+	}
+	bin := buildBinary(t)
+	cfg := writeConfig(t, "[profile qa]\n[profile dev]\n[profile prod]\n")
+	stateDir := t.TempDir()
+
+	script := `
+awsctx shell-init fish | source
+awsctx qa
+awsctx dev -r us-east-1
+begin
+  set -lx AWS_DEFAULT_REGION us-west-2
+  awsctx prod -r us-east-1
+  set -l region_rc $status
+  echo "region_rc=$region_rc"
+end
+echo "after_region active=$AWS_PROFILE region=$AWS_DEFAULT_REGION previous=$AWSCTX_PREVIOUS"
+begin
+  set -lx AWS_PROFILE prod
+  awsctx qa
+  set -l switch_rc $status
+  echo "switch_rc=$switch_rc current=$(awsctx -c)"
+  awsctx -u
+  set -l unset_rc $status
+  echo "unset_rc=$unset_rc current=$(awsctx -c)"
+end
+echo "after_unset active=$AWS_PROFILE region=$AWS_DEFAULT_REGION previous=$AWSCTX_PREVIOUS"
+`
+	cmd := exec.CommandContext(t.Context(), fish, "--no-config", "-c", script)
+	cmd.Env = append(os.Environ(),
+		"PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"AWS_CONFIG_FILE="+cfg,
+		"AWSCTX_STATE_DIR="+stateDir,
+	)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("fish exited with error: %v\nstdout: %s\nstderr: %s", err, out, stderr.String())
+	}
+	want := "region_rc=1\n" +
+		"after_region active=dev region=us-east-1 previous=qa\n" +
+		"switch_rc=1 current=prod\n" +
+		"unset_rc=1 current=prod\n" +
+		"after_unset active=dev region=us-east-1 previous=qa\n"
+	if string(out) != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+	for _, warn := range []string{
+		"warning: AWS_DEFAULT_REGION is shadowed by a fish local variable. It was not changed.\n",
+		"warning: AWS_PROFILE is shadowed by a fish local variable. It was not changed.\n",
+		"warning: AWS_PROFILE=prod is still set by a fish local variable.\n",
+	} {
+		if !strings.Contains(stderr.String(), warn) {
+			t.Errorf("stderr = %q, want warning %q", stderr.String(), warn)
+		}
+	}
+	if strings.Count(stderr.String(), "Switched to profile") != 2 || strings.Contains(stderr.String(), "Cleared AWS profile and region") {
+		t.Errorf("stderr printed status for failed switch/unset: %q", stderr.String())
+	}
+	if prev, err := os.ReadFile(filepath.Join(stateDir, "previous")); err != nil || string(prev) != "qa" {
+		t.Errorf("shared previous = %q, %v; want qa", prev, err)
+	}
+}
+
+func TestFailedWrapperSwitchPreservesSharedPrevious(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
+	}
+	bin := buildBinary(t)
+	cfg := writeConfig(t, "[profile qa]\n[profile dev]\n[profile prod]\n")
+
+	tests := []struct{ name, readonly, cmd, want string }{
+		{"readonly profile", "readonly AWS_PROFILE", "awsctx prod", "rc=1 active=dev region= previous=qa\n"},
+		{"readonly region", "readonly AWS_DEFAULT_REGION=us-east-1", "awsctx prod -r us-west-2", "rc=1 active=dev region=us-east-1 previous=qa\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			script := `
+eval "$(awsctx shell-init bash)"
+awsctx qa
+awsctx dev
+` + tt.readonly + `
+` + tt.cmd + ` && exit 1
+echo "rc=$? active=$AWS_PROFILE region=$AWS_DEFAULT_REGION previous=$AWSCTX_PREVIOUS"
+`
+			cmd := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-c", script)
+			cmd.Env = append(os.Environ(),
+				"PATH="+filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"AWS_CONFIG_FILE="+cfg,
+				"AWSCTX_STATE_DIR="+stateDir,
+			)
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("bash exited with error: %v\nstdout: %s\nstderr: %s", err, out, stderr.String())
+			}
+			if string(out) != tt.want {
+				t.Errorf("stdout = %q, want %q", out, tt.want)
+			}
+			if strings.Count(stderr.String(), "Switched to profile") != 2 {
+				t.Errorf("stderr printed status for failed switch: %q", stderr.String())
+			}
+			if prev, err := os.ReadFile(filepath.Join(stateDir, "previous")); err != nil || string(prev) != "qa" {
+				t.Errorf("shared previous = %q, %v; want qa", prev, err)
+			}
+		})
+	}
+}
+
+func TestShellWrapperIgnoresStatusWriteError(t *testing.T) {
+	// A closed stderr must not stop a script or skip saving the shared previous profile.
+	runInShells(t, "[profile qa]\n[profile dev]\n", `
+[ -n "$FISH_VERSION" ] || set -e
+awsctx qa
+awsctx dev 2>&-
+echo "active=$AWS_PROFILE previous=$AWSCTX_PREVIOUS"
+cat "$AWSCTX_STATE_DIR/previous"; echo
+awsctx -u 2>&-
+echo "cleared=$AWS_PROFILE"
+`, "active=dev previous=qa\nqa\ncleared=\n")
+}
+
+func TestCredentialsOnlyWithoutHome(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), buildBinary(t), "legacy")
+	cmd.Env = append(os.Environ(), "HOME=", "AWS_CONFIG_FILE=",
+		"AWS_SHARED_CREDENTIALS_FILE="+writeConfig(t, "[legacy]\n"))
+	out, err := cmd.Output()
+	if err != nil || string(out) != "export AWS_PROFILE=legacy\n" {
+		t.Errorf("got %q, err %v", out, err)
 	}
 }
 
@@ -610,6 +860,25 @@ func TestProfileFlagCompletion(t *testing.T) {
 				if !strings.Contains(got, want) {
 					t.Errorf("completion for %s: expected %q in output, got:\n%s", flag, want, got)
 				}
+			}
+		})
+	}
+}
+
+func TestProfileFlagCompletionOmitsAlteredNames(t *testing.T) {
+	// Cobra trims spaces and cuts at tabs, so these names would complete to another profile.
+	// "-" always means the previous profile, so it appears once.
+	credentials := writeConfig(t, "[-]\n[ sp]\n[sp]\n[dev ]\n[a\tb]\n[   ]\n[team dev]\n")
+	for command, want := range map[string]string{
+		"__complete":       "-\tSwitch to previous profile\nsp\tAWS Profile\nteam dev\tAWS Profile\n:4\n",
+		"__completeNoDesc": "-\nsp\nteam dev\n:4\n",
+	} {
+		t.Run(command, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), buildBinary(t), command, "-p", "")
+			cmd.Env = append(os.Environ(), "AWS_SHARED_CREDENTIALS_FILE="+credentials)
+			out, err := cmd.Output()
+			if err != nil || string(out) != want {
+				t.Errorf("got %q, err %v, want %q", out, err, want)
 			}
 		})
 	}

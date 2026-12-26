@@ -19,7 +19,7 @@ var listCmd = &cobra.Command{
 }
 
 func runList(cmd *cobra.Command, args []string) error {
-	profiles, err := awscfg.LoadProfileDetails(awscfg.ConfigPath())
+	profiles, err := awscfg.LoadProfileDetails(awscfg.ConfigPath(), awscfg.CredentialsPath())
 	if err != nil {
 		return err
 	}

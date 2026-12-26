@@ -49,7 +49,7 @@ awsctx shell-init fish | source
 | `awsctx` | Open interactive fuzzy picker (fzf, bundled in the binary) |
 | `awsctx <profile>` | Switch to named profile |
 | `awsctx -p <profile>` / `awsctx --profile <profile>` | Switch to named profile (flag form; tab-completes profiles) |
-| `awsctx -` | Switch to previous profile |
+| `awsctx -` | Switch to the previous profile of this shell |
 | `awsctx -c` | Print current profile |
 | `awsctx -u` | Unset `AWS_PROFILE` and `AWS_DEFAULT_REGION` |
 | `awsctx -r <region>` | Set `AWS_DEFAULT_REGION` (tab-completes all AWS regions). Up to 63 letters, digits, and inner hyphens, not all digits, as the AWS CLI accepts, e.g. `us-east-1` |
@@ -76,14 +76,27 @@ awsctx completion fish > ~/.config/fish/completions/awsctx.fish
 
 ## How it works
 
-`awsctx` reads profiles from `~/.aws/config` (or `$AWS_CONFIG_FILE`). In `AWS_CONFIG_FILE`, references of the form `$VAR` and `${VAR}` expand when the variable is set, and unset references stay in the path. A standalone `~` or a leading `~/` expands when your home directory is an absolute path. Forms such as `~user` stay literal.
+`awsctx` reads profiles from `~/.aws/config` (or `$AWS_CONFIG_FILE`) and `~/.aws/credentials` (or `$AWS_SHARED_CREDENTIALS_FILE`). Only one of the files has to exist. In both variables, references of the form `$VAR` and `${VAR}` expand when the variable is set, and unset references stay in the path. A standalone `~` or a leading `~/` expands when your home directory is an absolute path. Forms such as `~user` stay literal.
 
-When you switch, `awsctx` prints allowlisted `export`/`unset` operations to stdout. The shell wrapper parses those operations without evaluating their values as shell code, then applies them to the current shell. The previous profile is saved to `~/.cache/awsctx/previous`.
+When you switch, `awsctx` prints allowlisted `export`/`unset` operations to stdout. The shell wrapper parses those operations without evaluating their values as shell code, then applies them to the current shell.
+
+Each shell remembers its own previous profile in `AWSCTX_PREVIOUS`. A shell that has not switched yet uses the last one saved by any shell in `~/.cache/awsctx/previous`. After the first switch, `awsctx -` never uses a profile from another shell.
+
+Some variables take priority over the ones `awsctx` sets. It never changes them, but reports them on stderr:
+
+- `AWS_ACCESS_KEY_ID` overrides `AWS_PROFILE`.
+- `AWS_DEFAULT_PROFILE` overrides `AWS_PROFILE` in some SDKs, such as the one for Python.
+- `AWS_REGION` overrides `AWS_DEFAULT_REGION`.
+- A region that is already set stays in effect when you switch profiles without `-r`. Run `awsctx -u` first to clear `AWS_DEFAULT_REGION`.
+
+`awsctx -u` also reports the first three when they are still set.
+
+In fish, `awsctx` does not modify local variables (`set -l` / `set -lx`) that shadow the AWS variables, and `awsctx -u` does not erase universal variables (`set -Ux`), because they are permanent and shared by all shells. When a local variable blocks a change, or an exported local or universal variable is still in effect after `-u`, it prints a warning and returns 1.
 
 ## Requirements
 
 - Go 1.26.12 or newer to build (the version in `go.mod`).
-- `~/.aws/config` with `[profile <name>]` sections
+- `~/.aws/config` with `[profile <name>]` sections, or `~/.aws/credentials` with `[<name>]` sections. In `~/.aws/config`, quote names that contain spaces, as the AWS CLI requires: `[profile "my team"]`
 
 The fuzzy picker uses [fzf](https://github.com/junegunn/fzf), embedded as a Go library and compiled into the binary — no separate `fzf` install is required.
 

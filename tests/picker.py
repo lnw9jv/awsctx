@@ -18,6 +18,7 @@ def run_picker(binary, directory, defaults, key):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     env = dict(os.environ, HOME=str(directory), TERM="xterm-256color",
                AWS_CONFIG_FILE=str(directory / "config"),
+               AWS_SHARED_CREDENTIALS_FILE=str(directory / "credentials"),
                AWSCTX_STATE_DIR=str(directory / "state"), AWS_PROFILE="",
                FZF_DEFAULT_OPTS=defaults,
                FZF_DEFAULT_OPTS_FILE=str(directory / "fzf-options"))

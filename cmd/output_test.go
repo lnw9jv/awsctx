@@ -25,6 +25,18 @@ func TestStatusMessage(t *testing.T) {
 	}
 }
 
+func TestFormatStatusLines(t *testing.T) {
+	if got := formatStatusLines("Switched to profile dev\n"); got != "" {
+		t.Fatalf("unwrapped formatStatusLines() = %q, want empty", got)
+	}
+	t.Setenv("AWSCTX_SHELL", "1")
+	got := formatStatusLines("Switched to profile dev\nwarning: bad\r\x00value\n")
+	want := "status Switched to profile dev\nstatus warning: bad  value\n"
+	if got != want {
+		t.Errorf("formatStatusLines() = %q, want %q", got, want)
+	}
+}
+
 func TestValidateExportValue(t *testing.T) {
 	tests := []struct {
 		name    string

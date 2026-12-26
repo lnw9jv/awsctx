@@ -6,11 +6,11 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"strings"
 	"syscall"
 
 	awscfg "github.com/lnw9jv/awsctx/internal/aws"
 	"github.com/lnw9jv/awsctx/internal/picker"
-	"github.com/lnw9jv/awsctx/internal/state"
 	"github.com/spf13/cobra"
 )
 
@@ -43,10 +43,14 @@ var rootCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		stdout := cmd.OutOrStdout()
 		if unsetFlag {
-			if err := writeOutput(stdout, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION\n"); err != nil {
+			msg := statusMessage("", "", true) + remainingNote()
+			if err := writeExports(stdout, "unset AWS_PROFILE\nunset AWS_DEFAULT_REGION\n"+previousExport("")+formatStatusLines(msg)); err != nil {
 				return err
 			}
-			writeStatus(cmd.ErrOrStderr(), statusMessage("", "", true))
+			if !inShellWrapper() {
+				savePreviousProfile(replacedProfile(""), cmd.ErrOrStderr())
+				writeStatus(cmd.ErrOrStderr(), msg)
+			}
 			return nil
 		}
 		if currentFlag {
@@ -61,31 +65,29 @@ var rootCmd = &cobra.Command{
 			target = args[0]
 		}
 		if target == "-" {
-			dir, err := state.DefaultDir()
-			if err != nil {
+			var err error
+			if target, err = previousProfile(); err != nil {
 				return err
 			}
-			prev, err := state.GetPrevious(dir)
-			if err != nil {
-				return err
-			}
-			target = prev
 		}
 		if target == "" && regionFlag != "" {
+			msg := statusMessage("", regionFlag, false) + environmentNotes("", regionFlag)
 			output, err := regionExport(regionFlag)
 			if err != nil {
 				return err
 			}
-			if err := writeOutput(stdout, output); err != nil {
+			if err := writeExports(stdout, output+formatStatusLines(msg)); err != nil {
 				return err
 			}
-			writeStatus(cmd.ErrOrStderr(), statusMessage("", regionFlag, false))
+			if !inShellWrapper() {
+				writeStatus(cmd.ErrOrStderr(), msg)
+			}
 			return nil
 		}
 		if target != "" {
 			return switchProfile(target, regionFlag, nil, stdout, cmd.ErrOrStderr())
 		}
-		profiles, err := awscfg.LoadProfiles(awscfg.ConfigPath())
+		profiles, err := awscfg.LoadProfiles(awscfg.ConfigPath(), awscfg.CredentialsPath())
 		if err != nil {
 			return err
 		}
@@ -146,6 +148,9 @@ func Execute(version string) {
 		}
 		os.Exit(1)
 	}
+	if exported && inShellWrapper() {
+		os.Exit(exitExported)
+	}
 }
 
 func init() {
@@ -157,13 +162,17 @@ func init() {
 		return AWSRegions, cobra.ShellCompDirectiveNoFileComp
 	})
 	_ = rootCmd.RegisterFlagCompletionFunc("profile", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		profiles, err := awscfg.LoadProfiles(awscfg.ConfigPath())
+		profiles, err := awscfg.LoadProfiles(awscfg.ConfigPath(), awscfg.CredentialsPath())
 		if err != nil {
 			return nil, cobra.ShellCompDirectiveError
 		}
 		completions := []string{"-\tSwitch to previous profile"}
 		for _, p := range profiles {
-			completions = append(completions, p+"\tAWS Profile")
+			// Cobra trims spaces and cuts at tabs, which could complete to a different profile.
+			// "-" already means the previous profile.
+			if p != "-" && strings.TrimSpace(p) == p && validateExportValue("profile", p) == nil {
+				completions = append(completions, p+"\tAWS Profile")
+			}
 		}
 		return completions, cobra.ShellCompDirectiveNoFileComp
 	})

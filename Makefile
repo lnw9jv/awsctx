@@ -3,8 +3,9 @@ VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev
 build:
 	go build -buildvcs=false -ldflags "-X main.version=$(VERSION)" -o awsctx .
 
-install: build
-	mv awsctx /usr/local/bin/awsctx
+# Run make build first: building here would run go as root under sudo.
+install:
+	install -m 755 awsctx /usr/local/bin/awsctx
 
 test:
 	go test ./...

@@ -87,16 +87,19 @@ func TestPreviousFailedReplacementCleansTemporaryFile(t *testing.T) {
 }
 
 func TestPreviousRoundtrip(t *testing.T) {
-	dir := t.TempDir()
-	if err := state.SetPrevious(dir, "dev"); err != nil {
-		t.Fatal(err)
-	}
-	prev, err := state.GetPrevious(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prev != "dev" {
-		t.Fatalf("expected dev, got %s", prev)
+	// " dev " and "dev" are different AWS profiles, and [   ] in the credentials file is one too.
+	for _, profile := range []string{"dev", " dev ", "   "} {
+		dir := t.TempDir()
+		if err := state.SetPrevious(dir, profile); err != nil {
+			t.Fatal(err)
+		}
+		prev, err := state.GetPrevious(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prev != profile {
+			t.Errorf("GetPrevious() = %q, want %q", prev, profile)
+		}
 	}
 }
 
@@ -109,7 +112,7 @@ func TestPreviousNotExist(t *testing.T) {
 
 func TestPreviousEmpty(t *testing.T) {
 	dir := t.TempDir()
-	if err := state.SetPrevious(dir, " \n\t"); err != nil {
+	if err := state.SetPrevious(dir, ""); err != nil {
 		t.Fatal(err)
 	}
 

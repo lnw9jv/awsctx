@@ -11,6 +11,23 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// TestMain keeps the developer's AWS settings and saved state out of the tests.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "awsctx-cmd-*")
+	if err != nil {
+		panic(err)
+	}
+	for _, name := range []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID", "AWSCTX_SHELL", "AWSCTX_PREVIOUS"} {
+		os.Unsetenv(name)
+	}
+	os.Setenv("AWSCTX_STATE_DIR", filepath.Join(dir, "state"))
+	os.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+	os.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 type errorWriter struct {
 	err error
 }
@@ -275,4 +292,68 @@ func TestRootSwitchWithoutHome(t *testing.T) {
 			t.Errorf("previous state in the working directory: %v", err)
 		}
 	})
+}
+
+func TestUnsetSavesPreviousProfile(t *testing.T) {
+	resetRootFlags(t)
+	unsetFlag = true
+	stateDir := t.TempDir()
+	t.Setenv("AWSCTX_STATE_DIR", stateDir)
+	t.Setenv("AWS_PROFILE", "dev")
+
+	testCmd := &cobra.Command{}
+	testCmd.SetOut(&bytes.Buffer{})
+	testCmd.SetErr(&bytes.Buffer{})
+	if err := rootCmd.RunE(testCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if previous, err := os.ReadFile(filepath.Join(stateDir, "previous")); err != nil || string(previous) != "dev" {
+		t.Errorf("previous profile = %q, %v; want dev", previous, err)
+	}
+}
+
+func TestUnsetReportsRemainingEnvironment(t *testing.T) {
+	resetRootFlags(t)
+	unsetFlag = true
+	run := func() string {
+		var stderr bytes.Buffer
+		testCmd := &cobra.Command{}
+		testCmd.SetOut(&bytes.Buffer{})
+		testCmd.SetErr(&stderr)
+		if err := rootCmd.RunE(testCmd, nil); err != nil {
+			t.Fatal(err)
+		}
+		return stderr.String()
+	}
+
+	t.Setenv("AWS_DEFAULT_REGION", "us-west-2") // cleared, so not reported
+	if got, want := run(), "Cleared AWS profile and region\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")
+	t.Setenv("AWS_DEFAULT_PROFILE", "dev")
+	t.Setenv("AWS_REGION", "eu-west-1")
+	want := "Cleared AWS profile and region\n" +
+		"warning: still set and used by AWS tools: AWS_ACCESS_KEY_ID, AWS_DEFAULT_PROFILE, AWS_REGION\n"
+	if got := run(); got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
+func TestRegionOnlyWarnsAboutAWSRegion(t *testing.T) {
+	resetRootFlags(t)
+	regionFlag = "us-east-1"
+	t.Setenv("AWS_REGION", "eu-west-1")
+
+	var stderr bytes.Buffer
+	testCmd := &cobra.Command{}
+	testCmd.SetOut(&bytes.Buffer{})
+	testCmd.SetErr(&stderr)
+	if err := rootCmd.RunE(testCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "Switched to region us-east-1\nwarning: AWS_REGION=eu-west-1 is set and overrides AWS_DEFAULT_REGION\n"
+	if got := stderr.String(); got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
 }
