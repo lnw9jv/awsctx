@@ -23,3 +23,36 @@ Dir.mktmpdir do |dir|
     abort "Accepted side branch" if system("bash", "-ec", check, out: File::NULL)
   end
 end
+
+publish = workflow.fetch("jobs").fetch("publish").fetch("steps")
+                  .find { |step| step["name"] == "Publish GitHub Release" }.fetch("run")
+template = ".github/release-notes.md"
+notes = File.read(template)
+stub = <<~'BASH'
+  git() { :; }
+  gh() { printf '%s\n' "$@" > invoked; }
+BASH
+
+Dir.mktmpdir do |dir|
+  Dir.chdir(dir) do
+    Dir.mkdir(".github")
+    [nil, "", " \t\n", :unreadable, notes].each do |body|
+      File.write(template, body) if body
+      File.chmod(0, template) if body == :unreadable
+      if body == :unreadable && File.readable?(template)
+        File.chmod(0o600, template)
+        next
+      end
+      ok = system("bash", "-ec", stub + publish, out: File::NULL, err: File::NULL)
+      File.chmod(0o600, template) if body == :unreadable
+      if body == notes
+        abort "Expected release with template" unless ok && File.exist?("invoked")
+        args = File.readlines("invoked", chomp: true)
+        abort "Missing release notes" unless args.include?("--generate-notes") &&
+          args.each_cons(2).include?(["--notes-file", template])
+      elsif ok || File.exist?("invoked")
+        abort "Expected rejection for #{body.inspect}"
+      end
+    end
+  end
+end

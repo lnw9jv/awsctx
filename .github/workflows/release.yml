@@ -84,7 +84,12 @@ jobs:
             echo "::error::Release tag no longer points to the tested commit"
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+          notes=.github/release-notes.md
+          if [[ ! -f "$notes" ]] || ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::$notes is missing, unreadable or blank"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --notes-file "$notes"
 
   homebrew:
     needs: publish

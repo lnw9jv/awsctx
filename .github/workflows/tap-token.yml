@@ -1,0 +1,30 @@
+name: Check Homebrew tap token
+on:
+  schedule:
+    - cron: '17 2 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  expiration:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check token expiration
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        shell: bash
+        run: |
+          headers=$(gh api --include --silent repos/lnw9jv/homebrew-tap)
+          expires=$(awk 'tolower($1) == "github-authentication-token-expiration:" {sub(/^[^:]+: */, ""); sub(/\r$/, ""); print}' <<< "$headers")
+          if [[ -z "$expires" ]]; then
+            echo "::error::Cannot verify HOMEBREW_TAP_TOKEN expiration. Check its validity and expiration settings."
+            exit 1
+          fi
+          deadline=$(date -d "$expires" +%s)
+          if (( deadline <= $(date +%s) + 14*86400 )); then
+            echo "::error::Rotate HOMEBREW_TAP_TOKEN before $expires and update the awsctx Actions secret."
+            exit 1
+          fi
+          echo "Token expires $expires"

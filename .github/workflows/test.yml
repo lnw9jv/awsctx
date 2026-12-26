@@ -32,8 +32,15 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: ruby tests/skill.rb
       - run: ruby tests/homebrew.rb
+      - run: bash tests/homebrew-cleanup.sh
       - run: ruby tests/release.rb
+      - name: Test token expiration alerts
+        if: runner.os == 'Linux'
+        run: ruby tests/tap-token.rb
       - run: go vet -tags integration ./...
       - run: make test-integration
         env:
           AWSCTX_REQUIRE_TOOLS: "1"
+      - name: Test Homebrew installation
+        if: runner.os == 'macOS'
+        run: bash tests/homebrew-install.sh
