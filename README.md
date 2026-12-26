@@ -17,6 +17,27 @@ awsctx ls                     # same as list-profile
 
 ## Install
 
+### Download a release
+
+Download the archive for your platform and `checksums.txt` from [GitHub Releases](https://github.com/lnw9jv/awsctx/releases).
+Choose `darwin` for macOS or `linux` for Linux, and `arm64` for Apple Silicon or ARM64, or `amd64` for x86-64.
+
+For example, on Apple Silicon, replace the example version with the downloaded version and run in the download directory:
+
+```bash
+bash -ec '
+archive=awsctx_1.2.3_darwin_arm64.tar.gz
+grep -F "  $archive" checksums.txt | shasum -a 256 -c -
+tmpdir=$(mktemp -d)
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+tar -xzf "$archive" -C "$tmpdir" awsctx
+sudo install -m 755 "$tmpdir/awsctx" /usr/local/bin/awsctx
+'
+```
+
+Continue with shell integration below.
+
 ### Build from source
 
 ```bash
