@@ -1,6 +1,15 @@
 # awsctx
 
-Switch AWS profiles inspired by [kubectx](https://github.com/ahmetb/kubectx) — fast, fuzzy, minimal dependencies.
+[![CI](https://github.com/lnw9jv/awsctx/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/lnw9jv/awsctx/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/lnw9jv/awsctx)](https://github.com/lnw9jv/awsctx/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/lnw9jv/awsctx/total)](https://github.com/lnw9jv/awsctx/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Switch AWS profiles and regions in Bash, Zsh, or Fish. Pick a profile with the built-in fuzzy finder or switch by name. Inspired by [kubectx](https://github.com/ahmetb/kubectx).
+
+![awsctx lists three example profiles, switches to staging in ap-southeast-1, then returns to dev while keeping the region](docs/demo.gif)
+
+[Installation](#install) · [Usage](#usage) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ```
 awsctx                        # interactive picker
@@ -19,14 +28,14 @@ awsctx ls                     # same as list-profile
 
 ### Homebrew
 
-Starting with the first tagged release, install on macOS or Linux (ARM64 or x86-64):
+Install on macOS or Linux (ARM64 or x86-64):
 
 ```bash
 brew install lnw9jv/tap/awsctx
 ```
 
-Homebrew installs Bash, Zsh and Fish completions. Complete the
-[shell integration](#shell-integration-required) below to enable profile switching.
+Homebrew installs the [completion scripts](#shell-completion) for Bash, Zsh and Fish.
+Complete the [shell integration](#shell-integration-required) below to enable profile switching.
 Use `brew upgrade awsctx` for updates and `brew uninstall awsctx` to remove it.
 
 ### Download a release
@@ -164,16 +173,50 @@ If a profile name matches a subcommand such as `ls` or `help`, use `-p` even whe
 
 ### Shell completion
 
+#### Homebrew installation
+
+Homebrew installs the scripts automatically. Skip the manual steps below.
+For Bash, enable `bash-completion` if it isn't already loaded. With Homebrew
+Bash 5.2+, run `brew install bash-completion@2` once and add this to `~/.bashrc`:
+
 ```bash
-# zsh
-awsctx completion zsh > "${fpath[1]}/_awsctx"
-
-# bash
-awsctx completion bash > /etc/bash_completion.d/awsctx
-
-# fish
-awsctx completion fish > ~/.config/fish/completions/awsctx.fish
+source "$(brew --prefix)/etc/profile.d/bash_completion.sh"
 ```
+
+For Zsh, load Homebrew’s shell environment before initializing completion so
+Zsh can find the installed scripts. If your configuration or framework (such as
+Oh My Zsh) already runs `compinit`, skip this step. Otherwise, add these lines
+to `~/.zshrc`:
+
+```zsh
+autoload -Uz compinit
+compinit
+```
+
+#### Manual installation
+
+Add the line for your shell to its startup file. These commands load completions
+for the current binary without writing to system directories.
+
+**Bash** — in `~/.bashrc`, after loading `bash-completion`:
+
+```bash
+source <(awsctx completion bash)
+```
+
+**Zsh** — in `~/.zshrc`, after `compinit`:
+
+```zsh
+source <(awsctx completion zsh)
+```
+
+**Fish** — in `~/.config/fish/config.fish`:
+
+```fish
+awsctx completion fish | source
+```
+
+Restart your shell and type `awsctx -p ` followed by Tab to see matching profiles.
 
 ## How it works
 
@@ -212,3 +255,13 @@ Before the first release, set the `HOMEBREW_TAP_TOKEN` Actions secret in
 on `lnw9jv/homebrew-tap` only. The release workflow creates or updates
 `Formula/awsctx.rb` on the tap's `main` branch from the published checksums.
 If this job fails, fix the cause and re-run only the failed job.
+
+The **Check Homebrew tap token** workflow runs Mondays at 02:17 UTC and can
+also be run manually on `main`. It fails if the token expires within 14 days
+or GitHub cannot confirm its expiration. Enable GitHub Actions failure
+notifications to receive reminders. After rotating the token, update the
+secret and run the check again.
+
+Dependabot checks Go modules and GitHub Actions weekly. Release notes use
+[the Markdown template](.github/release-notes.md) followed by GitHub's
+automatically generated notes.
