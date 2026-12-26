@@ -1,7 +1,7 @@
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 
 build:
-	go build -buildvcs=false -ldflags "-X main.version=$(VERSION)" -o awsctx .
+	go build -buildvcs=false -ldflags "-X main.version=$(VERSION:v%=%)" -o awsctx .
 
 # Run make build first: building here would run go as root under sudo.
 install:

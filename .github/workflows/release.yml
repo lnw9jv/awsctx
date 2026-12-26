@@ -50,7 +50,7 @@ jobs:
               grep -Fqx $'\tbuild\tGOARCH='"$arch" "$check/build"
               if [[ "$os/$arch" == linux/amd64 ]]; then
                 version=$("$check/awsctx" --version)
-                [[ "$version" == "awsctx version $GITHUB_REF_NAME" ]]
+                [[ "$version" == "awsctx version ${GITHUB_REF_NAME#v}" ]]
               fi
             done
           done
