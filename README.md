@@ -17,6 +17,18 @@ awsctx ls                     # same as list-profile
 
 ## Install
 
+### Homebrew
+
+Starting with the first tagged release, install on macOS or Linux (ARM64 or x86-64):
+
+```bash
+brew install lnw9jv/tap/awsctx
+```
+
+Homebrew installs Bash, Zsh and Fish completions. Complete the
+[shell integration](#shell-integration-required) below to enable profile switching.
+Use `brew upgrade awsctx` for updates and `brew uninstall awsctx` to remove it.
+
 ### Download a release
 
 Download the archive for your platform and `checksums.txt` from [GitHub Releases](https://github.com/lnw9jv/awsctx/releases).
@@ -192,3 +204,11 @@ The fuzzy picker uses [fzf](https://github.com/junegunn/fzf), embedded as a Go l
 The picker ignores `FZF_DEFAULT_OPTS` and `FZF_DEFAULT_OPTS_FILE` so global settings cannot select a profile automatically or change its output.
 
 Integration tests use Python 3's standard-library PTY support to exercise selection, cancellation, and clean stdout in a real terminal. Install Python 3 alongside bash, zsh, and fish to run all shell and picker checks with `make test-integration`.
+
+## Maintaining the Homebrew tap
+
+Before the first release, set the `HOMEBREW_TAP_TOKEN` Actions secret in
+`lnw9jv/awsctx` to a fine-grained token with **Contents: Read and write**
+on `lnw9jv/homebrew-tap` only. The release workflow creates or updates
+`Formula/awsctx.rb` on the tap's `main` branch from the published checksums.
+If this job fails, fix the cause and re-run only the failed job.

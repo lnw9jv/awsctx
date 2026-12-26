@@ -15,6 +15,16 @@ jobs:
         run: |
           number='(0|[1-9][0-9]*)'
           [[ "$GITHUB_REF_NAME" =~ ^v$number\.$number\.$number$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require release commit on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::Release commit must be reachable from main"
+            exit 1
+          fi
 
   test:
     needs: validate
@@ -26,10 +36,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Build and package
@@ -75,3 +85,38 @@ jobs:
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+
+  homebrew:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Render Homebrew formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern checksums.txt
+          ruby scripts/homebrew.rb "$GITHUB_REF_NAME" checksums.txt > awsctx.rb
+          ruby -c awsctx.rb
+      - name: Update Homebrew tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Set HOMEBREW_TAP_TOKEN with write access to lnw9jv/homebrew-tap}"
+          git -c credential.helper='!gh auth git-credential' clone https://github.com/lnw9jv/homebrew-tap.git tap
+          cd tap
+          mkdir -p Formula
+          if [[ -f Formula/awsctx.rb ]]; then
+            current=$(awk -F'"' '/^  version "/ {print $2}' Formula/awsctx.rb)
+            if [[ $(printf '%s\n' "$current" "${GITHUB_REF_NAME#v}" | sort -V | tail -1) != "${GITHUB_REF_NAME#v}" ]]; then
+              echo "Skipping older release $GITHUB_REF_NAME"
+              exit 0
+            fi
+          fi
+          cp ../awsctx.rb Formula/awsctx.rb
+          git add Formula/awsctx.rb
+          git diff --cached --quiet && exit 0
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update awsctx to $GITHUB_REF_NAME"
+          git -c credential.helper='!gh auth git-credential' push origin HEAD:main
