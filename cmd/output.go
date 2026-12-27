@@ -47,17 +47,21 @@ func formatStatusLines(msg string) string {
 	}
 	var b strings.Builder
 	for _, line := range strings.Split(strings.TrimSuffix(msg, "\n"), "\n") {
-		line = strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return ' '
-			}
-			return r
-		}, line)
 		b.WriteString("status ")
-		b.WriteString(line)
+		b.WriteString(stripControl(line))
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// stripControl replaces control characters, which could forge lines or terminal output.
+func stripControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 // Status is best-effort because the shell exports have already been written.

@@ -22,6 +22,7 @@ awsctx -r us-east-1           # set AWS_DEFAULT_REGION
 awsctx -p dev -r ap-southeast-1  # switch profile and set region
 awsctx list-profile           # list all profiles with account IDs
 awsctx ls                     # same as list-profile
+awsctx doctor                 # check the local setup
 ```
 
 ## Install
@@ -111,9 +112,32 @@ uses these default locations under your home directory.
 | `antigravity` | `~/.gemini/config/skills` |
 | `continue` | `~/.continue/skills` |
 
-Running the command again leaves an identical file alone. To update a different
-`SKILL.md`, move the existing file aside first. If you have an AWS profile
-named `skills`, select it with `awsctx -p skills`.
+Running the command again leaves an identical file alone. If you have an AWS
+profile named `skills` or `doctor`, select it with `-p`, e.g. `awsctx -p skills`.
+
+#### Update the skill
+
+Upgrading the binary does not change installed skills. Compare and update them with:
+
+```bash
+awsctx skills status --all              # Not installed, Up to date, Outdated or Modified
+awsctx skills update                    # Codex, or choose with --agent <id>
+awsctx skills update --all              # every installed skill
+awsctx skills update --auto --all       # also update them automatically from now on
+awsctx skills update --auto=false --all # stop automatic updates
+```
+
+`Modified` means that you edited the file or that it comes from a version this
+binary does not know, such as a newer one. `update` leaves it alone and fails.
+Add `--force` to overwrite it.
+
+Automatic updates are off by default. When enabled, the next successful switch
+(`awsctx`, `awsctx <profile>`, `-`, `-u` or `-r`) after an upgrade updates
+outdated skills. It needs no network access, never overwrites a modified skill
+or reinstalls a removed one, and only prints a warning if it fails. Restart
+shells that were opened with awsctx 0.1.0, or they will not run it. Agents that
+share a directory share the setting. It is saved in
+`$XDG_CONFIG_HOME/awsctx/config.json`, or `~/.config/awsctx/config.json`.
 
 #### Install with the Skills CLI
 
@@ -165,7 +189,10 @@ and ask it to list your AWS profiles with awsctx.
 | `awsctx -p <profile> -r <region>` | Switch profile and set region in one command |
 | `awsctx list-profile` / `awsctx ls` | List all profiles with account IDs |
 | `awsctx shell-init zsh\|bash\|fish` | Print shell integration snippet |
+| `awsctx doctor` | Check shell integration, AWS files, environment variables, state and agent skills. Changes nothing, does not contact AWS, and returns 1 if it finds an error |
 | `awsctx skills install [--agent <id>]` | Install the bundled agent skill |
+| `awsctx skills status [--agent <id> \| --all]` | Compare installed skills with the bundled one |
+| `awsctx skills update [--agent <id> \| --all] [--force] [--auto]` | Update installed skills. `--auto` [keeps them updated](#update-the-skill), `--auto=false` stops that |
 | `awsctx completion zsh\|bash\|fish` | Print completion script |
 | `awsctx --version` | Print version |
 
@@ -239,6 +266,7 @@ In fish, `awsctx` does not modify local variables (`set -l` / `set -lx`) that sh
 
 ## Requirements
 
+- macOS or Linux. Windows is not supported, and the source does not build there.
 - Go 1.26.12 or newer to build (the version in `go.mod`).
 - `~/.aws/config` with `[profile <name>]` sections, or `~/.aws/credentials` with `[<name>]` sections. In `~/.aws/config`, quote names that contain spaces, as the AWS CLI requires: `[profile "my team"]`
 

@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(name)
 	}
 	os.Setenv("AWSCTX_STATE_DIR", filepath.Join(dir, "state"))
+	os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "xdg"))
 	os.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
 	os.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
 	code := m.Run()

@@ -36,6 +36,7 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(name)
 	}
 	os.Setenv("AWSCTX_STATE_DIR", filepath.Join(dir, "state"))
+	os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "xdg"))
 	os.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
 	os.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
 
@@ -1230,5 +1231,383 @@ func TestSkillsAgentCompletion(t *testing.T) {
 				t.Errorf("got %q, err %v, want %q", out, err, want)
 			}
 		})
+	}
+}
+
+// skillHome runs the binary with its own home directory.
+type skillHome struct {
+	t    *testing.T
+	home string
+	env  []string
+}
+
+func newSkillHome(t *testing.T) skillHome {
+	home := t.TempDir()
+	return skillHome{t, home, append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME=",
+		"AWSCTX_STATE_DIR="+filepath.Join(home, "state"), "AWS_CONFIG_FILE="+writeConfig(t, "[profile dev]\n"))}
+}
+
+func (h skillHome) run(code int, args ...string) (stdout, stderr string) {
+	h.t.Helper()
+	cmd := exec.CommandContext(h.t.Context(), buildBinary(h.t), args...)
+	cmd.Env = h.env
+	var out, errOut strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	_ = cmd.Run()
+	if got := cmd.ProcessState.ExitCode(); got != code {
+		h.t.Fatalf("awsctx %q: exit %d, want %d\nstdout: %s\nstderr: %s", args, got, code, out.String(), errOut.String())
+	}
+	return out.String(), errOut.String()
+}
+
+func (h skillHome) path(dir string) string {
+	return filepath.Join(h.home, dir, "skills", "awsctx", "SKILL.md")
+}
+
+func (h skillHome) write(dir, content string) {
+	h.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(h.path(dir)), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(h.path(dir), []byte(content), 0o644); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h skillHome) want(dir, content string) {
+	h.t.Helper()
+	if got, err := os.ReadFile(h.path(dir)); err != nil || string(got) != content {
+		h.t.Errorf("%s skill = %.40q, %v, want %.40q", dir, got, err, content)
+	}
+}
+
+func readSkill(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestSkillsStatus(t *testing.T) {
+	h := newSkillHome(t)
+	if out, _ := h.run(0, "skills", "status"); out != "Agent:        codex\nPath:         ~/.agents/skills/awsctx/SKILL.md\nStatus:       Not installed\nAuto-update:  -\n" {
+		t.Errorf("status = %q", out)
+	}
+	if files, err := os.ReadDir(h.home); err != nil || len(files) != 0 {
+		t.Errorf("status wrote to home: %v, %v", files, err)
+	}
+	h.run(0, "skills", "install")
+	h.run(0, "skills", "update", "--auto")
+	h.write(".claude", readSkill(t, "tests/skill-v0.1.0.md"))
+	h.write(".continue", "custom")
+	out, _ := h.run(0, "skills", "status", "--all")
+	var got []string
+	for line := range strings.Lines(out) {
+		got = append(got, strings.Join(strings.Fields(line), " "))
+	}
+	want := []string{
+		"AGENT STATUS AUTO-UPDATE", "antigravity Not installed -", "claude-code Outdated Disabled",
+		"cline Up to date Enabled", "codex Up to date Enabled", "continue Modified Disabled",
+		"cursor Up to date Enabled", "gemini-cli Up to date Enabled", "github-copilot Up to date Enabled",
+		"kiro-cli Up to date Enabled", "opencode Up to date Enabled", "roo Up to date Enabled", "windsurf Up to date Enabled",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("status --all =\n%s", out)
+	}
+
+	if err := os.Mkdir(filepath.Join(h.home, ".gemini"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/", filepath.Join(h.home, ".gemini", "config")); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr := h.run(1, "skills", "status", "--all")
+	if !strings.Contains(out, "windsurf") || !strings.Contains(stderr, "antigravity") {
+		t.Errorf("status with an unsafe path = %q, %q", out, stderr)
+	}
+	h.env = append(h.env, "HOME=relative")
+	h.run(1, "skills", "status")
+}
+
+func TestSkillsUpdate(t *testing.T) {
+	bundled, old := readSkill(t, "skills/awsctx/SKILL.md"), readSkill(t, "tests/skill-v0.1.0.md")
+	h := newSkillHome(t)
+	if _, stderr := h.run(1, "skills", "update", "--agent", "claude-code"); !strings.Contains(stderr, "awsctx skills install --agent claude-code") {
+		t.Errorf("missing skill error = %q", stderr)
+	}
+	if out, _ := h.run(0, "skills", "update", "--all"); !strings.Contains(out, "No installed") {
+		t.Errorf("update --all without skills = %q", out)
+	}
+	h.write(".agents", old)
+	if out, _ := h.run(0, "skills", "update", "--agent", "cursor"); out != "Updated awsctx skill for cursor\n~/.agents/skills/awsctx/SKILL.md\n" {
+		t.Errorf("update = %q", out)
+	}
+	h.want(".agents", bundled)
+	if out, _ := h.run(0, "skills", "update"); out != "awsctx skill for codex is already up to date\n" {
+		t.Errorf("second update = %q", out)
+	}
+	h.write(".agents", "custom")
+	if _, stderr := h.run(1, "skills", "update"); !strings.Contains(stderr, "--force") {
+		t.Errorf("modified skill error = %q", stderr)
+	}
+	h.want(".agents", "custom")
+
+	h.write(".claude", old)
+	h.write(".continue", bundled)
+	out, _ := h.run(1, "skills", "update", "--all")
+	if want := "[UPDATED]  ~/.claude/skills/awsctx/SKILL.md\n[SKIPPED]  ~/.agents/skills/awsctx/SKILL.md (modified)\n[CURRENT]  ~/.continue/skills/awsctx/SKILL.md\n\n1 updated, 1 current, 1 skipped, 0 failed\n"; out != want {
+		t.Errorf("update --all = %q, want %q", out, want)
+	}
+	h.want(".claude", bundled)
+	h.want(".agents", "custom")
+	h.run(0, "skills", "update", "--force")
+	h.want(".agents", bundled)
+	if _, err := os.Stat(filepath.Join(h.home, ".config")); !os.IsNotExist(err) {
+		t.Errorf("manual update created a config: %v", err)
+	}
+}
+
+func TestSharedSkillErrorIsReportedOnce(t *testing.T) {
+	h := newSkillHome(t)
+	if err := os.Symlink(t.TempDir(), filepath.Join(h.home, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr := h.run(1, "skills", "status", "--all")
+	if strings.Count(out, "Error") != 9 || strings.Count(stderr, "path escapes") != 1 {
+		t.Errorf("status --all = %q, %q, want 9 rows and one error", out, stderr)
+	}
+}
+
+func TestSkillsUpdateAllPartialFailure(t *testing.T) {
+	h := newSkillHome(t)
+	if err := os.Symlink(t.TempDir(), filepath.Join(h.home, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	// One location before and one after the failing one.
+	for _, dir := range []string{".claude", ".continue"} {
+		h.write(dir, readSkill(t, "tests/skill-v0.1.0.md"))
+	}
+	out, _ := h.run(1, "skills", "update", "--all", "--auto")
+	if !strings.HasPrefix(out, "Auto-update enabled for claude-code, continue\n") ||
+		!strings.Contains(out, "[FAILED]   ~/.agents/skills/awsctx/SKILL.md") ||
+		!strings.HasSuffix(out, "\n2 updated, 0 current, 0 skipped, 1 failed\n") {
+		t.Errorf("update --all --auto = %q", out)
+	}
+	for _, dir := range []string{".claude", ".continue"} {
+		h.want(dir, readSkill(t, "skills/awsctx/SKILL.md"))
+	}
+	config := readSkill(t, filepath.Join(h.home, ".config", "awsctx", "config.json"))
+	if strings.Contains(config, "codex") || !strings.Contains(config, "continue") {
+		t.Errorf("config = %s", config)
+	}
+}
+
+func TestSkillsFlagConflicts(t *testing.T) {
+	h := newSkillHome(t)
+	h.run(0, "skills", "install")
+	for _, args := range []string{
+		"status --all --agent codex", "status --agent unknown", "status extra",
+		"update --all --agent codex", "update --all --force", "update --auto --force",
+		"update --auto=false --force", "update --agent unknown", "update --auto=false --agent unknown", "update extra",
+	} {
+		h.run(1, append([]string{"skills"}, strings.Fields(args)...)...)
+	}
+	for _, command := range []string{"status", "update"} {
+		if out, _ := h.run(0, "__complete", "skills", command, "--agent", "c"); !strings.Contains(out, "claude-code\n") {
+			t.Errorf("%s --agent completion = %q", command, out)
+		}
+	}
+}
+
+func TestAutoUpdateSettings(t *testing.T) {
+	bundled, old := readSkill(t, "skills/awsctx/SKILL.md"), readSkill(t, "tests/skill-v0.1.0.md")
+	h := newSkillHome(t)
+	config := filepath.Join(h.home, ".config", "awsctx", "config.json")
+	enabled := func(want bool, agent string) {
+		t.Helper()
+		if out, _ := h.run(0, "skills", "status", "--agent", agent); strings.Contains(out, "Enabled") != want {
+			t.Errorf("%s auto-update enabled != %v:\n%s", agent, want, out)
+		}
+	}
+	// Nothing is enabled unless the skill ends up current.
+	h.run(1, "skills", "update", "--auto")
+	h.write(".agents", "custom")
+	h.run(1, "skills", "update", "--auto")
+	h.run(0, "skills", "update", "--auto=false")
+	if _, err := os.Stat(config); !os.IsNotExist(err) {
+		t.Errorf("config exists: %v", err)
+	}
+
+	h.write(".agents", old)
+	h.run(0, "skills", "update", "--auto=true", "--agent", "cursor")
+	h.want(".agents", bundled)
+	enabled(true, "codex")
+	h.run(0, "skills", "update")
+	enabled(true, "codex")
+	h.write(".agents", old)
+	h.run(0, "skills", "update", "--auto=false")
+	h.want(".agents", old) // disabling leaves the skill alone
+	enabled(false, "cursor")
+
+	h.write(".claude", old)
+	h.write(".continue", "custom")
+	h.run(1, "skills", "update", "--auto", "--all")
+	h.want(".claude", bundled)
+	enabled(true, "codex")
+	enabled(true, "claude-code")
+	enabled(false, "continue")
+	h.run(0, "skills", "update", "--auto=false", "--all")
+	enabled(false, "codex")
+	enabled(false, "claude-code")
+}
+
+func TestAutoUpdateOnSwitch(t *testing.T) {
+	bundled, old := readSkill(t, "skills/awsctx/SKILL.md"), readSkill(t, "tests/skill-v0.1.0.md")
+	h := newSkillHome(t)
+	h.run(0, "skills", "install")
+	h.write(".claude", old)
+	h.run(0, "dev")
+	h.want(".claude", old) // disabled by default
+	h.run(0, "skills", "update", "--auto")
+	h.env = append(h.env, "AWSCTX_PREVIOUS=dev")
+
+	for _, args := range []string{"-c", "ls", "doctor", "skills status", "shell-init bash", "completion bash",
+		"__complete -p d", "__save-previous dev", "--help", "--version"} {
+		h.write(".agents", old)
+		h.run(0, strings.Fields(args)...)
+		h.want(".agents", old)
+	}
+	for _, args := range []string{"missing", "dev extra", "-r bad_region"} {
+		h.run(1, strings.Fields(args)...)
+		h.want(".agents", old)
+	}
+	for _, args := range []string{"dev", "-p dev", "-", "-u", "-r us-east-1"} {
+		h.write(".agents", old)
+		if _, stderr := h.run(0, strings.Fields(args)...); strings.Contains(stderr, "skill") {
+			t.Errorf("successful auto-update is not silent: %q", stderr)
+		}
+		h.want(".agents", bundled)
+		h.want(".claude", old)
+	}
+
+	if err := os.Remove(h.path(".agents")); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr := h.run(0, "dev"); stderr != "Switched to profile dev\n" {
+		t.Errorf("stderr with a removed skill = %q", stderr)
+	}
+	if _, err := os.Stat(h.path(".agents")); !os.IsNotExist(err) {
+		t.Errorf("auto-update reinstalled the skill: %v", err)
+	}
+}
+
+func TestAutoUpdateWaitsForWrapper(t *testing.T) {
+	bundled, old := readSkill(t, "skills/awsctx/SKILL.md"), readSkill(t, "tests/skill-v0.1.0.md")
+	for shell, tc := range map[string]struct{ init, block string }{
+		"bash": {`eval "$(awsctx shell-init bash)"`, "readonly AWS_DEFAULT_REGION=us-east-1"},
+		"zsh":  {`eval "$(awsctx shell-init zsh)"`, "readonly AWS_DEFAULT_REGION=us-east-1"},
+		"fish": {"awsctx shell-init fish | source", "set -l AWS_DEFAULT_REGION us-east-1"},
+	} {
+		t.Run(shell, func(t *testing.T) {
+			if _, err := exec.LookPath(shell); err != nil {
+				if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+					t.Fatal(err)
+				}
+				t.Skip(err)
+			}
+			h := newSkillHome(t)
+			h.run(0, "skills", "install")
+			h.run(0, "skills", "update", "--auto")
+			run := func(script string) (string, error) {
+				cmd := exec.CommandContext(t.Context(), shell, "-c", tc.init+"\n"+script)
+				cmd.Env = append(h.env[:len(h.env):len(h.env)], "PATH="+filepath.Dir(buildBinary(t))+":"+os.Getenv("PATH"))
+				out, err := cmd.CombinedOutput()
+				return string(out), err
+			}
+			h.write(".agents", old)
+			if out, err := run(tc.block + "\nawsctx -r us-west-2"); err == nil {
+				t.Errorf("blocked switch succeeded: %s", out)
+			}
+			h.want(".agents", old)
+			if out, err := run("awsctx -c; awsctx ls"); err != nil {
+				t.Errorf("read-only commands: %v\n%s", err, out)
+			}
+			h.want(".agents", old)
+			if out, err := run("awsctx -r us-west-2"); err != nil || out != "Switched to region us-west-2\n" {
+				t.Errorf("switch = %q, %v", out, err)
+			}
+			h.want(".agents", bundled)
+		})
+	}
+}
+
+// A top-level command would hide a profile of the same name, and binaries without
+// the command would switch to that profile.
+func TestHiddenUpdateIsNotAProfileName(t *testing.T) {
+	h := newSkillHome(t)
+	h.env = append(h.env, "AWS_CONFIG_FILE="+writeConfig(t, "[profile __update-skills]\n[profile __update]\n"))
+	for _, profile := range []string{"__update-skills", "__update"} {
+		if out, _ := h.run(0, profile); out != "export AWS_PROFILE="+profile+"\n" {
+			t.Errorf("awsctx %s = %q", profile, out)
+		}
+	}
+	if out, _ := h.run(0, "skills", "--help"); strings.Contains(out, "__update") {
+		t.Errorf("skills help shows the hidden command:\n%s", out)
+	}
+}
+
+func TestAutoUpdateFailureKeepsSwitch(t *testing.T) {
+	h := newSkillHome(t)
+	h.run(0, "skills", "install")
+	h.run(0, "skills", "update", "--auto")
+	config := filepath.Join(h.home, ".config", "awsctx", "config.json")
+	check := func(want string) {
+		t.Helper()
+		stdout, stderr := h.run(0, "dev")
+		if stdout != "export AWS_PROFILE=dev\n" || !strings.Contains(stderr, "Switched to profile dev\nwarning: ") || !strings.Contains(stderr, want) {
+			t.Errorf("direct switch = %q, %q", stdout, stderr)
+		}
+		wrapped := h
+		wrapped.env = append(wrapped.env[:len(wrapped.env):len(wrapped.env)], "AWSCTX_SHELL=1")
+		stdout, stderr = wrapped.run(10, "dev")
+		if stderr != "" || strings.Contains(stdout, want) {
+			t.Errorf("wrapped switch = %q, %q, want the update left to the wrapper", stdout, stderr)
+		}
+		for line := range strings.Lines(stdout) {
+			if !strings.HasPrefix(line, "export ") && !strings.HasPrefix(line, "status ") {
+				t.Errorf("unexpected protocol line %q", line)
+			}
+		}
+		for _, shell := range []string{"bash", "zsh", "fish"} {
+			if _, err := exec.LookPath(shell); err != nil {
+				if os.Getenv("AWSCTX_REQUIRE_TOOLS") == "1" {
+					t.Fatal(err)
+				}
+				continue
+			}
+			init := `eval "$(awsctx shell-init ` + shell + `)"`
+			if shell == "fish" {
+				init = "awsctx shell-init fish | source"
+			}
+			cmd := exec.CommandContext(t.Context(), shell, "-c", init+"\nawsctx dev && echo \"profile=$AWS_PROFILE\"")
+			cmd.Env = append(h.env[:len(h.env):len(h.env)], "PATH="+filepath.Dir(buildBinary(t))+":"+os.Getenv("PATH"))
+			var errOut strings.Builder
+			cmd.Stderr = &errOut
+			if out, err := cmd.Output(); err != nil || string(out) != "profile=dev\n" || !strings.Contains(errOut.String(), want) {
+				t.Errorf("%s: %q, %v, stderr %q", shell, out, err, errOut.String())
+			}
+		}
+	}
+	h.write(".agents", "custom")
+	check("local modifications")
+	h.want(".agents", "custom")
+	if err := os.WriteFile(config, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("invalid awsctx config")
+	if got := readSkill(t, config); got != "{broken" {
+		t.Errorf("config = %q", got)
 	}
 }

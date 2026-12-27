@@ -97,6 +97,12 @@ var rootCmd = &cobra.Command{
 		}
 		return switchProfile(selected, regionFlag, profiles, stdout, cmd.ErrOrStderr())
 	},
+	PostRun: func(cmd *cobra.Command, args []string) {
+		// The shell wrapper runs "skills __update" itself once it has applied the switch.
+		if !currentFlag && !inShellWrapper() {
+			autoUpdateSkills(cmd.ErrOrStderr())
+		}
+	},
 }
 
 func validateRootArgs(cmd *cobra.Command, args []string) error {

@@ -33,6 +33,15 @@ awsctx -p "$profile" || exit 1
 [ "${AWS_PROFILE-}" = "$profile" ] || exit 1
 ```
 
+If a switch does not take effect, run `awsctx doctor`. It checks shell
+integration, AWS files, overriding variables and this skill without changing
+anything or contacting AWS. Report what it finds before fixing it.
+Its shell integration result only covers the shell that runs it. In an isolated
+shell call, "Shell wrapper not detected" says nothing about the user's terminal.
+`awsctx skills status` shows whether this skill matches the installed CLI, and
+`awsctx skills update` updates it. Only use `--force`, which discards local
+edits, or `--auto` when the user asks for it.
+
 Check warnings about overriding credentials or regions. Before an authorized
 AWS write, verify the intended account and role with `aws sts get-caller-identity`
 using the same environment and profile flags as the write. Stop on a mismatch.

@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -91,7 +90,7 @@ func previousExport(next string) string {
 func previousProfile() (string, error) {
 	if previous, switched := os.LookupEnv("AWSCTX_PREVIOUS"); switched {
 		if previous == "" {
-			return "", errors.New("no previous profile in this shell — switch profiles first")
+			return "", fmt.Errorf("%w in this shell — switch profiles first", state.ErrNoPrevious)
 		}
 		return previous, nil
 	}
