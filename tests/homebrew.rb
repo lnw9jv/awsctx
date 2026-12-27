@@ -7,6 +7,7 @@ Tempfile.create("checksums") do |file|
   end
   command = [RbConfig.ruby, "scripts/homebrew.rb", "v1.2.3", file.path]
   archives.reverse_each { |name, hash| file.puts "#{hash}  #{name}" }
+  archives.each { |name, _| file.puts "#{'a' * 64}  #{name.sub('.tar.gz', '.spdx.json')}" }
   file.flush
   formula, status = Open3.capture2(*command)
   abort "Formula generation failed" unless status.success?
