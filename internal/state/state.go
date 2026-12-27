@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 )
 
+// ErrNoPrevious means no profile switch has been saved yet.
+var ErrNoPrevious = errors.New("no previous profile")
+
 func DefaultDir() (string, error) {
 	if d := os.Getenv("AWSCTX_STATE_DIR"); d != "" {
 		return d, nil
@@ -52,7 +55,7 @@ func SetPrevious(dir, profile string) error {
 func GetPrevious(dir string) (string, error) {
 	b, err := os.ReadFile(previousPath(dir))
 	if os.IsNotExist(err) {
-		return "", errors.New("no previous profile — switch profiles first")
+		return "", fmt.Errorf("%w — switch profiles first", ErrNoPrevious)
 	}
 	if err != nil {
 		return "", err

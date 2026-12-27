@@ -25,8 +25,11 @@ func lookPathOrSkip(t *testing.T, name string) string {
 	return path
 }
 
+// fakeAwsctxDir answers every call with script, except that skill updates always fail:
+// they must not change the result of a switch.
 func fakeAwsctxDir(t *testing.T, script string) string {
 	t.Helper()
+	script = "[ \"$1 $2\" != \"skills __update\" ] || exit 1\n" + script
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "awsctx"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)

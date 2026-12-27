@@ -90,6 +90,8 @@ awsctx() {
   if [ -n "$prev" ]; then
     command awsctx __save-previous -- "$prev"
   fi
+  # Best-effort: the switch has already succeeded.
+  command awsctx skills __update || :
 }
 `
 
@@ -165,6 +167,9 @@ function awsctx --no-scope-shadowing
     if test -n "$prev"
       command awsctx __save-previous -- "$prev"
     end
+    # Best-effort: the switch has already succeeded.
+    command awsctx skills __update
+    or true
   end
 end
 `
