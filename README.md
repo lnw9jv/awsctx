@@ -248,9 +248,15 @@ The picker ignores `FZF_DEFAULT_OPTS` and `FZF_DEFAULT_OPTS_FILE` so global sett
 
 Integration tests use Python 3's standard-library PTY support to exercise selection, cancellation, and clean stdout in a real terminal. Install Python 3 alongside bash, zsh, and fish to run all shell and picker checks with `make test-integration`.
 
+## Verifying release provenance
+
+For releases with GitHub build provenance, verify the downloaded archive
+with `gh attestation verify "$archive" --repo lnw9jv/awsctx` before installation.
+
 ## Maintaining the Homebrew tap
 
-Before the first release, set the `HOMEBREW_TAP_TOKEN` Actions secret in
+Restrict the `homebrew` environment to the `main` branch and `v*` tags.
+Set `HOMEBREW_TAP_TOKEN` as a secret of that environment in
 `lnw9jv/awsctx` to a fine-grained token with **Contents: Read and write**
 on `lnw9jv/homebrew-tap` only. The release workflow creates or updates
 `Formula/awsctx.rb` on the tap's `main` branch from the published checksums.
