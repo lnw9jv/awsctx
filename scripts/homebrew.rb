@@ -22,13 +22,12 @@ puts <<~FORMULA
   class Awsctx < Formula
     desc "Switch AWS profiles and regions"
     homepage "https://github.com/lnw9jv/awsctx"
-    version "#{version}"
     license "MIT"
 
   #{blocks.join("\n")}
     def install
       bin.install "awsctx"
-      generate_completions_from_executable bin/"awsctx", "completion", shells: [:bash, :zsh, :fish]
+      generate_completions_from_executable bin/"awsctx", "completion"
     end
 
     def caveats

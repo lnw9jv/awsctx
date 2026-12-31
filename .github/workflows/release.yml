@@ -181,19 +181,41 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          : "${GH_TOKEN:?Set HOMEBREW_TAP_TOKEN with write access to lnw9jv/homebrew-tap}"
+          : "${GH_TOKEN:?Set HOMEBREW_TAP_TOKEN with contents and pull requests write access to lnw9jv/homebrew-tap}"
           git -c credential.helper='!gh auth git-credential' clone https://github.com/lnw9jv/homebrew-tap.git tap
           cd tap
           mkdir -p Formula
           if [[ -f Formula/awsctx.rb ]]; then
             current=$(awk -F'"' '/^  version "/ {print $2}' Formula/awsctx.rb)
-            if [[ $(printf '%s\n' "$current" "${GITHUB_REF_NAME#v}" | sort -V | tail -1) != "${GITHUB_REF_NAME#v}" ]]; then
-              echo "Skipping older release $GITHUB_REF_NAME"
+            version="${GITHUB_REF_NAME#v}"
+            if [[ "$current" == "$version" || $(printf '%s\n' "$current" "$version" | sort -V | tail -1) != "$version" ]]; then
+              echo "Skipping already published or older release $GITHUB_REF_NAME"
               exit 0
             fi
           fi
+          branch="automation/awsctx-${GITHUB_REF_NAME}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git fetch origin "$branch"
+            git switch --track -c "$branch" "origin/$branch"
+          else
+            git switch -c "$branch"
+          fi
           cp ../awsctx.rb Formula/awsctx.rb
           git add Formula/awsctx.rb
-          git diff --cached --quiet && exit 0
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update awsctx to $GITHUB_REF_NAME"
-          git -c credential.helper='!gh auth git-credential' push origin HEAD:main
+          if git diff --cached --quiet; then
+            echo "Formula already up to date on $branch"
+          else
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update awsctx to $GITHUB_REF_NAME"
+            git -c credential.helper='!gh auth git-credential' push --set-upstream origin "$branch"
+          fi
+          pull_request=$(gh pr list --repo lnw9jv/homebrew-tap --head "lnw9jv:$branch" --state open --json url --jq '.[0].url')
+          if [[ -n "$pull_request" ]]; then
+            echo "An open tap pull request already exists for $GITHUB_REF_NAME"
+            exit 0
+          fi
+          gh pr create \
+            --repo lnw9jv/homebrew-tap \
+            --base main \
+            --head "$branch" \
+            --title "Update awsctx to $GITHUB_REF_NAME" \
+            --body "Update the Homebrew formula from the checksums of the validated $GITHUB_REF_NAME release. Formula audit and install tests run in the tap repository before merge."
