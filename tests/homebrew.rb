@@ -11,6 +11,8 @@ Tempfile.create("checksums") do |file|
   file.flush
   formula, status = Open3.capture2(*command)
   abort "Formula generation failed" unless status.success?
+  abort "Formula should derive version from its URL" if formula.match?(/^    version /)
+  abort "Formula should use default completion shells" if formula.include?("shells:")
   archives.each do |name, hash|
     abort "Wrong checksum for #{name}" unless formula.include?(%Q(/v1.2.3/#{name}"\n      sha256 "#{hash}"))
   end
