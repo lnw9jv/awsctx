@@ -7,8 +7,8 @@ github.com/gdamore/tcell/v2 v2.13.10 h1:Afs3JKt83HnhuUKdZ3MnxUgOqQRWftj5JyDqv1LL
 github.com/gdamore/tcell/v2 v2.13.10/go.mod h1:+Wfe208WDdB7INEtCsNrAN6O2m+wsTPk1RAovjaILlo=
 github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2s0bqwp9tc8=
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
-github.com/junegunn/fzf v0.76.0 h1:RvGcWUMk6jxlNElCF8svSe4MzgfI0K57DnuFy5rbgbc=
-github.com/junegunn/fzf v0.76.0/go.mod h1:RsRF26ANBowl/Sh9mBho14o6b7gDHsPF3SXZmGcELWc=
+github.com/junegunn/fzf v0.77.0 h1:Ci71pUV64EJf5nqvCJuBZI8tGddDdNv+4dNCqIPu5iA=
+github.com/junegunn/fzf v0.77.0/go.mod h1:RsRF26ANBowl/Sh9mBho14o6b7gDHsPF3SXZmGcELWc=
 github.com/junegunn/go-shellwords v0.0.0-20250127100254-2aa3b3277741 h1:7dYDtfMDfKzjT+DVfIS4iqknSEKtZpEcXtu6vuaasHs=
 github.com/junegunn/go-shellwords v0.0.0-20250127100254-2aa3b3277741/go.mod h1:6EILKtGpo5t+KLb85LNZLAF6P9LKp78hJI80PXMcn3c=
 github.com/lucasb-eyer/go-colorful v1.4.1 h1:1EO+WB73+EH8EVbzlrG3KLAfEypQWVHIBqlTf+2hNss=
