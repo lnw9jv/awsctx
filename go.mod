@@ -3,7 +3,7 @@ module github.com/lnw9jv/awsctx
 go 1.26.12
 
 require (
-	github.com/junegunn/fzf v0.76.0
+	github.com/junegunn/fzf v0.77.0
 	github.com/spf13/cobra v1.10.2
 )
 
